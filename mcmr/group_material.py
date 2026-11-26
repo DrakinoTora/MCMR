@@ -1,8 +1,42 @@
 import math
+import re
 import xml.etree.ElementTree as ET
 from ._mcmr_cpp import canonical_material_name
 
-__all__ = ["GroupMaterial", "MaterialLibrary"]
+__all__ = ["GroupMaterial", "GroupIsotope", "MaterialLibrary", "canonical_isotope_name"]
+
+_ISOTOPE_RE = re.compile(r"^([A-Za-z]+)[-_]?(\d{1,3})$")
+
+
+def canonical_isotope_name(name):
+    """Resolve an isotope name to its canonical spelling.
+
+    Accepted: <element><mass number>, with an optional "-" or "_" between them
+    and any letter case -- "U235", "U-235", "u235", "uranium-235" all give
+    "U235". The element part is resolved through the same lookup as every
+    other material name (canonical_material_name), so symbols and English
+    names both work. A plain element ("U", "fluorine") is also accepted and
+    means the NATURAL element; it resolves to its symbol ("U", "F").
+
+    Anything else raises ValueError -- a typo fails here, early, instead of
+    silently becoming a different nuclide.
+    """
+    if not isinstance(name, str):
+        raise ValueError(f"isotope name must be a string, got {type(name).__name__}")
+    text = name.strip()
+    try:
+        m = _ISOTOPE_RE.match(text)
+        if m:
+            mass_number = int(m.group(2))
+            if not 1 <= mass_number <= 300:
+                raise ValueError(f"mass number {mass_number} is out of range 1..300")
+            return f"{canonical_material_name(m.group(1))}{mass_number}"
+        return canonical_material_name(text)
+    except ValueError as exc:
+        raise ValueError(
+            f"isotope name {name!r} not recognized ({exc}). Use <element><mass number> such as "
+            "U235, U-235 or Li6, or a plain element such as Fe or F (the natural element)."
+        ) from None
 
 
 class GroupMaterial:
@@ -18,6 +52,10 @@ class GroupMaterial:
     own copy of the alias table, so a GroupMaterial and the material_matrix
     cell it's meant for always line up in the end, no matter which spelling
     either one used.
+
+    Every sigma here is MACROSCOPIC (units 1/length, e.g. cm^-1): it is used
+    as-is for the distance to collision. For nuclide data that gets combined
+    into mixtures (microscopic, in barn), see GroupIsotope.
 
     Number of groups (n_groups) is inferred from len(sigma_t) -- there is no
     separate "how many groups" parameter to keep in sync by hand.
@@ -62,8 +100,13 @@ class GroupMaterial:
     for every group it must be >= 0 (sigma_s + sigma_f can't exceed sigma_t).
     """
 
+    @staticmethod
+    def _canonical_name(name):
+        # hook: GroupIsotope overrides this with the isotope naming rules
+        return canonical_material_name(name)
+
     def __init__(self, name, sigma_t, sigma_s, sigma_f=None, nu=None, chi_fission=None, chi_scatter=None):
-        name = canonical_material_name(name)  # raises ValueError early if unknown
+        name = self._canonical_name(name)  # raises ValueError early if unknown
         sigma_t = list(sigma_t)
         sigma_s = list(sigma_s)
         n_groups = len(sigma_t)
@@ -146,6 +189,27 @@ class GroupMaterial:
         self.n_groups = n_groups
 
 
+class GroupIsotope(GroupMaterial):
+    """Multi-group data of ONE nuclide (or natural element), MICROSCOPIC (barn).
+
+    Same arguments, same validation and same meaning of chi_fission /
+    chi_scatter / nu as GroupMaterial -- the only differences are the naming
+    rules (see canonical_isotope_name: "U235", "U-235", "Li6", or a plain
+    element such as "F") and the units: sigma_t / sigma_s / sigma_f are in
+    BARN per atom. They only become usable cross sections once an isotope is
+    placed in a mixture with an atom density:
+
+        Sigma[1/cm] = N[atoms/(barn*cm)] * sigma[barn]
+
+    (see World.add_mixture). nu and the chi_* weights are not scaled by
+    density.
+    """
+
+    @staticmethod
+    def _canonical_name(name):
+        return canonical_isotope_name(name)
+
+
 class MaterialLibrary:
     """Container for several GroupMaterial definitions, saved/loaded as ONE XML file.
 
@@ -159,21 +223,41 @@ class MaterialLibrary:
     Every material added must have the SAME number of groups as the ones
     already in the library (the whole system needs one consistent group
     structure) -- checked immediately in add_material(), not later at run().
+
+    A library also holds ISOTOPES (microscopic data, barn), used by the
+    mixtures a World defines with World.add_mixture():
+
+        lib.add_isotope("U235", sigma_t=[...], sigma_s=[...], sigma_f=[...], nu=[...])
+        lib.add_isotope("U238", sigma_t=[...], sigma_s=[...])
+
+    Isotopes share the library's group structure with the materials, and are
+    saved in the same XML file.
     """
 
     def __init__(self):
-        self.materials = {}  # name -> GroupMaterial
+        self.materials = {}  # name -> GroupMaterial (macroscopic)
+        self.isotopes = {}   # canonical isotope name -> GroupIsotope (microscopic, barn)
         self.n_groups = None
+
+    def _check_groups(self, entry):
+        if self.n_groups is None:
+            self.n_groups = entry.n_groups
+        elif entry.n_groups != self.n_groups:
+            raise ValueError(
+                f"'{entry.name}' has {entry.n_groups} groups, but this library already uses "
+                f"{self.n_groups} groups -- every material and isotope must share the same group structure"
+            )
+
+    def add_isotope(self, name, sigma_t, sigma_s, sigma_f=None, nu=None, chi_fission=None, chi_scatter=None):
+        """Add microscopic (barn) group data for one nuclide. See GroupIsotope."""
+        gi = GroupIsotope(name, sigma_t, sigma_s, sigma_f, nu, chi_fission, chi_scatter)
+        self._check_groups(gi)
+        self.isotopes[gi.name] = gi  # keyed by the CANONICAL name
+        return self  # chainable
 
     def add_material(self, name, sigma_t, sigma_s, sigma_f=None, nu=None, chi_fission=None, chi_scatter=None):
         gm = GroupMaterial(name, sigma_t, sigma_s, sigma_f, nu, chi_fission, chi_scatter)
-        if self.n_groups is None:
-            self.n_groups = gm.n_groups
-        elif gm.n_groups != self.n_groups:
-            raise ValueError(
-                f"'{name}' has {gm.n_groups} groups, but this library already uses "
-                f"{self.n_groups} groups -- every material must share the same group structure"
-            )
+        self._check_groups(gm)
         self.materials[gm.name] = gm  # keyed by the CANONICAL name, not necessarily what the caller typed
         return self  # chainable
 
@@ -194,19 +278,22 @@ class MaterialLibrary:
         root = ET.Element("mcmr_group_materials")
         root.set("n_groups", str(self.n_groups or 0))
 
-        for gm in self.materials.values():
-            m_el = ET.SubElement(root, "material")
-            m_el.set("name", gm.name)
-            ET.SubElement(m_el, "sigma_t").text = ",".join(map(str, gm.sigma_t))
-            ET.SubElement(m_el, "sigma_s").text = ",".join(map(str, gm.sigma_s))
-            ET.SubElement(m_el, "sigma_f").text = ",".join(map(str, gm.sigma_f))
-            ET.SubElement(m_el, "nu").text = ",".join(map(str, gm.nu))
-            if gm.chi_fission is not None:  # only written when given, so "absent" survives a round trip
-                ET.SubElement(m_el, "chi_fission").text = ",".join(map(str, gm.chi_fission))
-            if gm.chi_scatter is not None:  # one <row> per group before the scatter (row 0 first)
-                cs_el = ET.SubElement(m_el, "chi_scatter")
-                for row in gm.chi_scatter:
-                    ET.SubElement(cs_el, "row").text = ",".join(map(str, row))
+        # <material> = macroscopic data, <isotope> = microscopic (barn) data;
+        # same child elements for both
+        for tag, entries in (("material", self.materials), ("isotope", self.isotopes)):
+            for gm in entries.values():
+                m_el = ET.SubElement(root, tag)
+                m_el.set("name", gm.name)
+                ET.SubElement(m_el, "sigma_t").text = ",".join(map(str, gm.sigma_t))
+                ET.SubElement(m_el, "sigma_s").text = ",".join(map(str, gm.sigma_s))
+                ET.SubElement(m_el, "sigma_f").text = ",".join(map(str, gm.sigma_f))
+                ET.SubElement(m_el, "nu").text = ",".join(map(str, gm.nu))
+                if gm.chi_fission is not None:  # only written when given, so "absent" survives a round trip
+                    ET.SubElement(m_el, "chi_fission").text = ",".join(map(str, gm.chi_fission))
+                if gm.chi_scatter is not None:  # one <row> per group before the scatter (row 0 first)
+                    cs_el = ET.SubElement(m_el, "chi_scatter")
+                    for row in gm.chi_scatter:
+                        ET.SubElement(cs_el, "row").text = ",".join(map(str, row))
 
         tree = ET.ElementTree(root)
         ET.indent(tree, space="  ")
@@ -219,7 +306,9 @@ class MaterialLibrary:
         root = tree.getroot()
 
         lib = cls()
-        for m_el in root.findall("material"):
+        # files saved before isotopes existed simply have no <isotope> elements
+        for m_el in list(root.findall("material")) + list(root.findall("isotope")):
+            is_isotope = m_el.tag == "isotope"
             name = m_el.get("name")
             sigma_t = [float(v) for v in m_el.find("sigma_t").text.split(",") if v]
             sigma_s = [float(v) for v in m_el.find("sigma_s").text.split(",") if v]
@@ -234,7 +323,8 @@ class MaterialLibrary:
             if cs_el is not None:
                 rows = [[float(v) for v in r.text.split(",") if v] for r in cs_el.findall("row") if r.text]
                 chi_scatter = rows or None
-            lib.add_material(name=name, sigma_t=sigma_t, sigma_s=sigma_s, sigma_f=sigma_f, nu=nu,
-                             chi_fission=chi_fission, chi_scatter=chi_scatter)
+            add = lib.add_isotope if is_isotope else lib.add_material
+            add(name=name, sigma_t=sigma_t, sigma_s=sigma_s, sigma_f=sigma_f, nu=nu,
+                chi_fission=chi_fission, chi_scatter=chi_scatter)
 
         return lib

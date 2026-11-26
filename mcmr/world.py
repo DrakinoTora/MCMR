@@ -1,6 +1,74 @@
+import math
+import numbers
+import re
 import xml.etree.ElementTree as ET
 
+from .group_material import canonical_isotope_name
+
 __all__ = ["World"]
+
+_MIXTURE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+
+# Densest ordinary matter is ~0.13-0.18 atoms/(barn*cm), so a TOTAL above this
+# can only be a unit mistake (typically atoms/cm^3 typed where atoms/(barn*cm)
+# is expected: multiply by 1e-24 to convert).
+_MAX_TOTAL_ATOM_DENSITY = 1.0
+
+
+def _validate_mixture(name, components, existing_names=()):
+    """Validate one mixture definition and return its components with
+    canonical isotope names ({"U235": 0.2, ...}, atoms/(barn*cm)).
+
+    Shared by World.add_mixture and Geometry.add_mixture, so both reject
+    exactly the same mistakes. `existing_names` are the mixture names already
+    defined (names are case-insensitive).
+    """
+    from ._mcmr_cpp import canonical_material_name
+
+    if not isinstance(name, str) or not _MIXTURE_NAME_RE.match(name):
+        raise ValueError(
+            f"invalid mixture name {name!r}: use letters, digits, '_' or '-', starting with a letter "
+            "(no spaces or commas -- the name is stored in comma-separated XML rows)"
+        )
+    if name.lower() in {n.lower() for n in existing_names}:
+        raise ValueError(f"mixture {name!r} is already defined (mixture names are case-insensitive)")
+
+    # A mixture may take over an element's SYMBOL ("U" then replaces element U in
+    # this world, whichever way a cell spells it) but not its other names:
+    # "uranium" as a mixture name would shadow only that one spelling.
+    try:
+        symbol = canonical_material_name(name)
+    except ValueError:
+        symbol = None
+    if symbol is not None and symbol.lower() != name.lower():
+        raise ValueError(
+            f"mixture name {name!r} is another spelling of the element {symbol}. "
+            f"Use {symbol!r} (to replace that element in this world) or a different name."
+        )
+
+    if not isinstance(components, dict) or not components:
+        raise ValueError(f"mixture {name!r} needs a non-empty dict of {{isotope: atom density}}")
+
+    canonical = {}
+    for isotope, density in components.items():
+        key = canonical_isotope_name(isotope)
+        if key in canonical:
+            raise ValueError(f"mixture {name!r} lists isotope {key} more than once (e.g. 'U235' and 'U-235')")
+        if isinstance(density, bool) or not isinstance(density, numbers.Real):
+            raise ValueError(f"mixture {name!r}: density of {key} must be a number, got {density!r}")
+        value = float(density)
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"mixture {name!r}: density of {key} must be a positive finite number, got {density!r}")
+        canonical[key] = value
+
+    total = sum(canonical.values())
+    if total > _MAX_TOTAL_ATOM_DENSITY:
+        raise ValueError(
+            f"mixture {name!r}: total atom density {total:g} exceeds {_MAX_TOTAL_ATOM_DENSITY:g} "
+            "atoms/(barn*cm), denser than any real material (uranium metal is ~0.048). "
+            "Densities are in atoms/(barn*cm) = 1e24 atoms/cm^3: if yours are in atoms/cm^3, multiply by 1e-24."
+        )
+    return canonical
 
 
 class World:
@@ -24,6 +92,11 @@ class World:
     with an actual line-circle intersection, not a rasterized/pixelated approximation):
 
         world.add_circle(x=25, y=25, r=5, material="C", source=1)
+
+    A material name used in material_matrix / circles can also be a MIXTURE of
+    isotopes defined on this world (multi-group mode only, see add_mixture):
+
+        world.add_mixture("fuel", {"U235": 0.2, "U238": 0.3})   # atoms/(barn*cm)
     """
 
     def __init__(self, x_world, y_world, x_grid, y_grid, material_matrix, sources,
@@ -46,6 +119,63 @@ class World:
         self.bc_left = bc_left
         self.bc_right = bc_right
         self.circles = []  # list of dict(cx, cy, r, material, source)
+        self.mixtures = {}  # mixture name -> {canonical isotope name: atom density}
+
+    # ------------------------------------------------------------------ #
+    # Mixtures -- several isotopes in one material
+    # ------------------------------------------------------------------ #
+    def add_mixture(self, name, components):
+        """Define a material made of several isotopes, to be used by name in
+        material_matrix / circles (and Geometry regions). Multi-group mode only.
+
+            world.add_mixture("fuel", {"U235": 0.2, "U238": 0.3})
+
+        components : {isotope: atom density}, in atoms/(barn*cm)
+                     (= 1e24 atoms/cm^3; uranium metal is ~0.048). The numbers
+                     are ABSOLUTE densities, not fractions: they set the
+                     macroscopic cross sections (Sigma = N * sigma), so they are
+                     never normalized. Isotope names: "U235", "U-235", "u235",
+                     or a plain element ("F" = natural fluorine).
+
+        The microscopic (barn) group data of every isotope comes from the
+        MaterialLibrary passed to run(): lib.add_isotope(...).
+
+        How a collision in a mixture is resolved: the distance to collision
+        uses the sum over isotopes, Sigma_t = sum_i N_i * sigma_t,i(g). When a
+        collision happens, isotope i is chosen with probability
+        N_i * sigma_t,i(g) / Sigma_t(g) (NOT N_i alone), and the reaction is
+        then drawn from that isotope's own cross sections, scatter matrix and
+        fission spectrum.
+
+        A mixture may take over an element's symbol: after
+        add_mixture("U", {...}), a cell written "U" (or "u", "uranium") means
+        the mixture, not the element. Mixture names are case-insensitive, and
+        a name can only be defined once.
+        """
+        self.mixtures[name] = _validate_mixture(name, components, self.mixtures)
+        return self  # chainable
+
+    def _mixture_for(self, raw, lookup=None):
+        """The mixture a material name used in this world refers to, or None when
+        it is a plain material. Matches the name itself (case-insensitive), then
+        the element symbol it spells (so "uranium" finds a mixture named "U")."""
+        if not self.mixtures:
+            return None
+        if lookup is None:
+            lookup = {n.lower(): n for n in self.mixtures}
+        found = lookup.get(raw.lower())
+        if found is None:
+            from ._mcmr_cpp import canonical_material_name
+            try:
+                found = lookup.get(canonical_material_name(raw).lower())
+            except ValueError:
+                return None
+        return found
+
+    def _used_material_names(self):
+        names = {name for row in self.material_matrix for name in row}
+        names |= {c["material"] for c in self.circles}
+        return names
 
     # ------------------------------------------------------------------ #
     # Circles -- true geometry, drawn on top of the rectangular grid
@@ -153,7 +283,9 @@ class World:
                    (discretized energy -- see group_materials below).
         group_materials : required when mode="group". A mcmr.MaterialLibrary
                    holding a mcmr.GroupMaterial for every material name used
-                   in this world's material_matrix / circles.
+                   in this world's material_matrix / circles -- except the names
+                   defined with add_mixture(), whose isotopes need an entry in
+                   the library's isotopes (add_isotope) instead.
         n_gen    : mode="group" only. Number of generations to cycle through
                    (power iteration / fission-source cycling): generation 1's
                    N particles are born from the source distribution as usual;
@@ -257,6 +389,16 @@ class World:
         from ._mcmr_cpp import Simulation
         from .cross_section import load_all_materials
 
+        # Without this check a cell named like a mixture would silently run as
+        # the plain element of that name, ignoring the mixture's composition.
+        lookup = {n.lower(): n for n in self.mixtures}
+        used = sorted({m for m in (self._mixture_for(r, lookup) for r in self._used_material_names()) if m})
+        if used:
+            raise ValueError(
+                f"mixtures ({', '.join(used)}) are only supported in mode='group'; "
+                "mode='continuous' has no per-isotope data"
+            )
+
         sim = Simulation(
             N=N, x_world=self.x_world, y_world=self.y_world,
             x_grid=self.x_grid, y_grid=self.y_grid,
@@ -290,11 +432,22 @@ class World:
         # spelled differently -- and turns an unrecognized name into a clear
         # Python ValueError right here, instead of a std::map::at crash deep
         # inside the C++ transport loop once the simulation is already running.
-        raw_names = {name for row in self.material_matrix for name in row}
-        raw_names |= {c["material"] for c in self.circles}
+        raw_names = self._used_material_names()
+
+        # Names that refer to a mixture of this world are resolved FIRST (they may
+        # even reuse an element's symbol); only the remaining names are elements.
+        lookup = {n.lower(): n for n in self.mixtures}
+        mixture_of = {}  # raw name -> mixture name, for the names that are mixtures
+        for raw in raw_names:
+            found = self._mixture_for(raw, lookup)
+            if found is not None:
+                mixture_of[raw] = found
+
         canonical_of = {}
         unknown = []
         for raw in raw_names:
+            if raw in mixture_of:
+                continue
             try:
                 canonical_of[raw] = canonical_material_name(raw)
             except ValueError:
@@ -322,23 +475,55 @@ class World:
             if gm.chi_scatter is not None:  # absent = scatter lands uniformly in groups 0..g
                 chi_scatter[name] = gm.chi_scatter
 
-        # material_matrix/circle_material go to C++ as-is (any alias); the C++
-        # constructor resolves them to the same canonical symbols via
-        # get_material_info(), so they land on the sigma_t/sigma_s/... keys above.
+        # Mixtures: each component becomes MACROSCOPIC data, N_i * sigma_i (barn *
+        # atoms/(barn*cm) = 1/cm); nu and the chi_* weights are not scaled.
+        used_mixtures = sorted(set(mixture_of.values()))
+        mixtures_data = {}
+        for mname in used_mixtures:
+            components = self.mixtures[mname]
+            absent = [iso for iso in components if iso not in group_materials.isotopes]
+            if absent:
+                raise ValueError(
+                    f"mixture {mname!r} needs microscopic data for isotope(s): {', '.join(absent)} "
+                    "(add them to group_materials with add_isotope())"
+                )
+            data = {"names": [], "sigma_t": [], "sigma_s": [], "sigma_f": [], "nu": [],
+                    "chi_fission": [], "chi_scatter": []}
+            for iso_name, density in components.items():
+                iso = group_materials.isotopes[iso_name]
+                data["names"].append(iso_name)
+                data["sigma_t"].append([density * v for v in iso.sigma_t])
+                data["sigma_s"].append([density * v for v in iso.sigma_s])
+                data["sigma_f"].append([density * v for v in iso.sigma_f])
+                data["nu"].append(list(iso.nu))
+                data["chi_fission"].append(list(iso.chi_fission) if iso.chi_fission is not None else [])
+                data["chi_scatter"].append([list(r) for r in iso.chi_scatter] if iso.chi_scatter is not None else [])
+            mixtures_data[mname] = data
+
+        # Plain names go to C++ as typed (any alias): the constructor resolves them to the
+        # same canonical symbols via get_material_info(), so they land on the sigma_t/...
+        # keys above. A name that is a mixture is replaced by the mixture's name, which
+        # is also passed as custom_materials so C++ doesn't look it up as an element.
+        material_matrix = [[mixture_of.get(n, n) for n in row] for row in self.material_matrix]
         sim = SimulationMG(
             N=N, x_world=self.x_world, y_world=self.y_world,
             x_grid=self.x_grid, y_grid=self.y_grid,
-            material_matrix=self.material_matrix, sources=self.sources,
+            material_matrix=material_matrix, sources=self.sources,
             circle_cx=[c["cx"] for c in self.circles],
             circle_cy=[c["cy"] for c in self.circles],
             circle_r=[c["r"] for c in self.circles],
-            circle_material=[c["material"] for c in self.circles],
+            circle_material=[mixture_of.get(c["material"], c["material"]) for c in self.circles],
             circle_source=[c["source"] for c in self.circles],
             max_history_save=max_save,
             tally_res_x=res_x, tally_res_y=res_y,
             bc_top=self.bc_top, bc_bot=self.bc_bot, bc_left=self.bc_left, bc_right=self.bc_right,
+            custom_materials=used_mixtures,
         )
         sim.set_group_data(group_materials.n_groups, sigma_t, sigma_s, sigma_f, nu, chi_fission, chi_scatter)
+        for mname, d in mixtures_data.items():
+            sim.add_mixture(name=mname, component_names=d["names"], sigma_t=d["sigma_t"], sigma_s=d["sigma_s"],
+                            sigma_f=d["sigma_f"], nu=d["nu"], chi_fission=d["chi_fission"],
+                            chi_scatter=d["chi_scatter"])
         sim.run(n_gen, k, seed)
         return sim
 
@@ -387,6 +572,15 @@ class World:
             c_el.set("material", c["material"])
             c_el.set("source", str(c["source"]))
 
+        mixtures_el = ET.SubElement(root, "mixtures")
+        for mname, components in self.mixtures.items():
+            m_el = ET.SubElement(mixtures_el, "mixture")
+            m_el.set("name", mname)
+            for isotope, density in components.items():
+                c_el = ET.SubElement(m_el, "component")
+                c_el.set("isotope", isotope)
+                c_el.set("density", str(density))  # atoms/(barn*cm)
+
         tree = ET.ElementTree(root)
         ET.indent(tree, space="  ")
         tree.write(filename, xml_declaration=True, encoding="UTF-8")
@@ -428,6 +622,14 @@ class World:
                 world.add_circle(
                     x=float(c_el.get("cx")), y=float(c_el.get("cy")), r=float(c_el.get("r")),
                     material=c_el.get("material"), source=float(c_el.get("source")),
+                )
+
+        mixtures_el = root.find("mixtures")  # files saved before mixtures existed have none
+        if mixtures_el is not None:
+            for m_el in mixtures_el.findall("mixture"):
+                world.add_mixture(
+                    m_el.get("name"),
+                    {c.get("isotope"): float(c.get("density")) for c in m_el.findall("component")},
                 )
 
         return world

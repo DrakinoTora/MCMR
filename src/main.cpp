@@ -109,7 +109,8 @@ PYBIND11_MODULE(_mcmr_cpp, m) {
                     const std::string&,
                     const std::string&,
                     const std::string&,
-                    const std::string&>(),
+                    const std::string&,
+                    const std::vector<std::string>&>(),
             py::arg("N"),
             py::arg("x_world"), py::arg("y_world"),
             py::arg("x_grid"), py::arg("y_grid"),
@@ -126,12 +127,17 @@ PYBIND11_MODULE(_mcmr_cpp, m) {
             py::arg("bc_top") = "vacuum",
             py::arg("bc_bot") = "vacuum",
             py::arg("bc_left") = "vacuum",
-            py::arg("bc_right") = "vacuum")
+            py::arg("bc_right") = "vacuum",
+            py::arg("custom_materials") = std::vector<std::string>{})
         .def("set_group_data", &SimulationMG::set_group_data,
             py::arg("n_groups"), py::arg("sigma_t"), py::arg("sigma_s"),
             py::arg("sigma_f"), py::arg("nu"),
             py::arg("chi_fission") = std::map<std::string, std::vector<double>>{},
             py::arg("chi_scatter") = std::map<std::string, std::vector<std::vector<double>>>{})
+        .def("add_mixture", &SimulationMG::add_mixture,
+            py::arg("name"), py::arg("component_names"),
+            py::arg("sigma_t"), py::arg("sigma_s"), py::arg("sigma_f"), py::arg("nu"),
+            py::arg("chi_fission"), py::arg("chi_scatter"))
         .def("run", &SimulationMG::run, py::arg("n_gen") = 1, py::arg("k") = 1.0, py::arg("seed") = py::none())
         .def("export_xml", &SimulationMG::export_xml, py::arg("filename") = "mcmr_results_mg.xml")
         .def("get_tally", &SimulationMG::get_tally);

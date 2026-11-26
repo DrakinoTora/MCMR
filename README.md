@@ -8,6 +8,15 @@ MCMR is a high-performance C++17 Monte Carlo Neutron Transport simulation librar
 - **Two Physics Modes**:
   - `mode="continuous"` (default) — Watt fission spectrum birth + continuous-energy cross sections, interpolated from the bundled nuclear data.
   - `mode="group"` — multi-group (discretized energy) transport, including fission ($\Sigma_f$, $\nu$, an optional fission spectrum $\chi$ via `chi_fission`, and an optional group-to-group scattering matrix via `chi_scatter`), driven by user-supplied `GroupMaterial` / `MaterialLibrary` cross-section sets.
+- **Isotope Mixtures (group mode)**: a material can be a mixture of isotopes with their own atom densities, defined on the `World` (or on a `Geometry`) with `add_mixture()`. Per-isotope microscopic group data (barn) goes in the `MaterialLibrary` via `add_isotope()`:
+
+  ```python
+  lib.add_isotope("U235", sigma_t=[...], sigma_s=[...], sigma_f=[...], nu=[...])
+  lib.add_isotope("U238", sigma_t=[...], sigma_s=[...])
+  world.add_mixture("fuel", {"U235": 0.2, "U238": 0.3})   # atoms/(barn*cm), absolute -- not normalized
+  ```
+
+  The distance to collision uses $\Sigma_t = \sum_i N_i \sigma_{t,i}$. At a collision the isotope is drawn with probability $N_i \sigma_{t,i} / \Sigma_t$ (not $N_i$ alone), then the reaction, scatter matrix, $\nu$ and $\chi$ are those of that isotope. Compounds such as UF$_4$ or Li$_2$BeF$_4$ are just mixtures with one entry per isotope or element (give the atom density of each, e.g. `{"U235": .., "U238": .., "F": 4 * N_U}`).
 - **Flexible Boundary Conditions**: `vacuum` or `reflective`, set independently per side (top/bottom/left/right).
 - **Self-Contained Cross-Section Data**: built-in nuclear cross-section HTML data parser (BeautifulSoup4 + pandas), with fast linear interpolation for macroscopic cross-sections ($\Sigma_t$ and $\Sigma_s$).
 - **XML Import/Export**: save a `World` definition, a `MaterialLibrary` (group cross sections), and simulation results (particle tallies, trajectories) all to XML, and reload any of them later to re-run or re-plot.
@@ -57,5 +66,5 @@ python3 -c "import mcmr; print(mcmr.__all__)"
 Expected Output:
 
 ```plaintext
-['Tally', 'Simulation', 'SimulationMG', 'ResultsPlotter', 'World', 'Geometry', 'GroupMaterial', 'MaterialLibrary', 'load_all_materials', 'load_cross_section']
+['Tally', 'Simulation', 'SimulationMG', 'ResultsPlotter', 'World', 'Geometry', 'GroupMaterial', 'GroupIsotope', 'MaterialLibrary', 'load_all_materials', 'load_cross_section']
 ```

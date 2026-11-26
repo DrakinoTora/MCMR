@@ -32,6 +32,20 @@
 //     A material with no chi_fission keeps the older rule: child group = parent
 //     group.
 //
+// MIXTURES (several nuclides in one material): a material is a list of
+// COMPONENTS, each with its own macroscopic group data (N_i * sigma_i,
+// precomputed by the caller). A plain material is simply a list of ONE.
+//   - distance to collision uses the SUM over components (Sigma_t = sum_i Sigma_t,i)
+//   - at a collision the nuclide i is chosen with probability
+//     Sigma_t,i(g) / Sigma_t(g) -- NOT N_i alone: the nuclide must be sampled
+//     with the same weight that built Sigma_t, otherwise reaction rates are
+//     inconsistent with the collision distance
+//   - the reaction (scatter / capture / fission) is then sliced from
+//     [0, Sigma_t,i) using that nuclide's own data, and the scatter matrix /
+//     chi_fission / nu used afterwards are that nuclide's too
+//   - a one-component material draws NO extra random number, so worlds
+//     without mixtures give exactly the same results (same seed) as before
+//
 // GENERATIONS (power iteration / fission-source cycling, standard technique
 // for k-eigenvalue problems): run(n_gen) processes n_gen generations, each
 // with a FIXED population of N_particles neutrons.
@@ -77,23 +91,45 @@ private:
     std::vector<double> flat_source_weights;
     int n_grid_cells = 0;
 
-    // per-material (by material symbol, e.g. "Fe") group data, each vector has n_groups elements
-    std::map<std::string, std::vector<double>> sigma_t;
-    std::map<std::string, std::vector<double>> sigma_s;
-    std::map<std::string, std::vector<double>> sigma_f;
-    std::map<std::string, std::vector<double>> nu;
+    // Group data of ONE nuclide (or of a whole plain material). Every per-group
+    // vector has n_groups elements. All sigma are MACROSCOPIC [1/length].
+    struct GroupComp {
+        std::vector<double> sigma_t, sigma_s, sigma_f, nu;
 
-    // per-material fission spectrum chi, stored as a CUMULATIVE normalized
-    // distribution (cdf[g] = P(child group <= g), cdf.back() == 1) so a child's
-    // group is one uniform draw + a binary search. A material with NO entry
-    // here has no chi_fission: its fission children inherit the parent's group.
-    std::map<std::string, std::vector<double>> chi_cdf;
+        // fission spectrum chi, stored as a CUMULATIVE normalized distribution
+        // (cdf[g] = P(child group <= g), cdf.back() == 1) so a child's group is
+        // one uniform draw + a binary search. has_chi_f == false: no chi_fission,
+        // fission children inherit the parent's group.
+        bool has_chi_f = false;
+        std::vector<double> chi_cdf;
 
-    // per-material scatter matrix chi_scatter, stored as one CUMULATIVE normalized
-    // distribution per ROW: chi_scatter_cdf[mat][g][j] = P(group after scatter <= j |
-    // group before scatter = g), last element of every row == 1. A material with NO
-    // entry here has no chi_scatter and scatters with the older rule (uniform over [0, g]).
-    std::map<std::string, std::vector<std::vector<double>>> chi_scatter_cdf;
+        // scatter matrix chi_scatter, stored as one CUMULATIVE normalized
+        // distribution per ROW: chi_scatter_cdf[g][j] = P(group after scatter <= j |
+        // group before scatter = g), last element of every row == 1.
+        // has_chi_s == false: the older rule (uniform over [0, g]).
+        bool has_chi_s = false;
+        std::vector<std::vector<double>> chi_scatter_cdf;
+    };
+
+    // A material (keyed by symbol, e.g. "Fe", or by a mixture name, e.g. "fuel"):
+    // one or more components plus their per-group TOTALS, which drive the
+    // distance to collision and the flux / reaction-rate tallies.
+    struct GroupMat {
+        std::vector<GroupComp> comps;  // never empty
+        std::vector<double> sigma_t, sigma_s, sigma_f;  // sums over comps
+    };
+    std::map<std::string, GroupMat> materials;
+
+    // Validate one component's raw arrays and turn them into a GroupComp.
+    // `what` completes the error messages ("... for <what>"), e.g. "material 'Fe'"
+    // or "component 'U235' of mixture 'fuel'". chi_f / chi_s empty = not given.
+    static GroupComp build_component(int n_groups_, const std::string& what,
+                                     const std::vector<double>& st,
+                                     const std::vector<double>& ss,
+                                     const std::vector<double>& sf,
+                                     const std::vector<double>& nu_m,
+                                     const std::vector<double>& chi_f,
+                                     const std::vector<std::vector<double>>& chi_s);
 
     // fission products accumulated during the CURRENT generation, to be
     // resampled (with replacement) into next generation's population. No
@@ -130,7 +166,10 @@ public:
            const std::string& bc_top   = "vacuum",
            const std::string& bc_bot   = "vacuum",
            const std::string& bc_left  = "vacuum",
-           const std::string& bc_right = "vacuum");
+           const std::string& bc_right = "vacuum",
+           // names in material_matrix / circle_material that are mixtures defined
+           // with add_mixture() rather than chemical elements (matched exactly)
+           const std::vector<std::string>& custom_materials = {});
 
     void set_group_data(
         int n_groups_,
@@ -150,6 +189,28 @@ public:
         // A row of all zeros is only accepted for a group with sigma_s == 0 (that
         // group never scatters, so the row is never used).
         const std::map<std::string, std::vector<std::vector<double>>>& chi_scatter_ = {}
+    );
+
+    // Define a MIXTURE material made of several components. Must be called AFTER
+    // set_group_data() (it needs n_groups) and BEFORE run(). Every argument list
+    // has one entry per component, in the same order:
+    //   component_names : labels used only in error messages (e.g. "U235")
+    //   sigma_t/s/f, nu : [component][n_groups], MACROSCOPIC (N_i * sigma_i,
+    //                     already multiplied by the caller); nu is not scaled
+    //   chi_fission     : [component][n_groups], an empty inner vector = none
+    //   chi_scatter     : [component][n_groups][n_groups], an empty inner = none
+    // `name` is the key the geometry refers to (it must also be listed in the
+    // constructor's custom_materials) and must not clash with a material
+    // already given to set_group_data().
+    void add_mixture(
+        const std::string& name,
+        const std::vector<std::string>& component_names,
+        const std::vector<std::vector<double>>& sigma_t_,
+        const std::vector<std::vector<double>>& sigma_s_,
+        const std::vector<std::vector<double>>& sigma_f_,
+        const std::vector<std::vector<double>>& nu_,
+        const std::vector<std::vector<double>>& chi_fission_,
+        const std::vector<std::vector<std::vector<double>>>& chi_scatter_
     );
 
     // n_gen: number of generations to cycle through (see the class comment

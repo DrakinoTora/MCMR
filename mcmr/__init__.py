@@ -3,7 +3,7 @@ from .cross_section import load_cross_section, load_all_materials
 from .plotter import ResultsPlotter
 from .world import World
 from .geometry import Geometry
-from .group_material import GroupMaterial, MaterialLibrary
+from .group_material import GroupMaterial, GroupIsotope, MaterialLibrary
 
 __all__ = [
     "Tally",
@@ -13,6 +13,7 @@ __all__ = [
     "World",
     "Geometry",
     "GroupMaterial",
+    "GroupIsotope",
     "MaterialLibrary",
     "load_all_materials",
     "load_cross_section",

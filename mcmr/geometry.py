@@ -22,12 +22,16 @@ geom.build() produces a World object -- identical to a World built
 manually. From there the path is identical: world.run(N), world.export(filename),
 etc.; there's no separate method for "result from Geometry" vs "manual".
 
+geom.add_mixture(name, {isotope: atom density}) defines a material made of several
+isotopes (multi-group mode); use its name as `material=` anywhere below. It is
+forwarded to World.add_mixture() at build().
+
 geom.add_circle(x, y, r, material=..., source=...) uses the EXACT SAME method
 as World.add_circle() -- circles registered here are simply forwarded onto the
 World once build() is called, applied AFTER all rectangular regions.
 """
 
-from .world import World
+from .world import World, _validate_mixture
 
 __all__ = ["Geometry"]
 
@@ -52,6 +56,21 @@ class Geometry:
         self._x_bounds = {0.0, self.x_world}
         self._y_bounds = {0.0, self.y_world}
         self._circles = []  # list of dict(cx, cy, r, material, source), applied after all regions
+        self._mixtures = []  # list of (name, components), forwarded to World.add_mixture() at build()
+
+    # ------------------------------------------------------------------ #
+    # Mixture command -- forwarded to World.add_mixture() at build() time
+    # ------------------------------------------------------------------ #
+    def add_mixture(self, name, components):
+        """Define a mixture of isotopes, usable by name as `material=` in
+        add_region / fill_row / fill_col / add_circle (and as default_material).
+        Same arguments and rules as World.add_mixture() -- see its docstring.
+        Checked right here, so a mistake is reported at the offending line, not
+        later at build().
+        """
+        _validate_mixture(name, components, [n for n, _ in self._mixtures])
+        self._mixtures.append((name, components))
+        return self  # chainable
 
     # ------------------------------------------------------------------ #
     # Circle command -- forwarded to World.add_circle() at build() time
@@ -152,6 +171,8 @@ class Geometry:
             bc_top=self.bc_top, bc_bot=self.bc_bot,
             bc_left=self.bc_left, bc_right=self.bc_right,
         )
+        for name, components in self._mixtures:
+            world.add_mixture(name, components)
         for c in self._circles:
             world.add_circle(x=c["cx"], y=c["cy"], r=c["r"], material=c["material"], source=c["source"])
         return world

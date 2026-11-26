@@ -21,7 +21,9 @@ Grid::Grid(double x_world, double y_world,
            const std::string& bc_left,
            const std::string& bc_right,
            const std::string& bc_bottom,
-           const std::string& bc_top) {
+           const std::string& bc_top,
+           const std::vector<std::string>& custom_materials)
+    : custom_materials_(custom_materials.begin(), custom_materials.end()) {
 
     x_edges.push_back(0.0);
     x_edges.insert(x_edges.end(), x_grid.begin(), x_grid.end());
@@ -61,7 +63,7 @@ Grid::Grid(double x_world, double y_world,
             r.x2 = x_edges[ix + 1];
             r.y1 = y_edges[iy];
             r.y2 = y_edges[iy + 1];
-            r.material = get_material_info(material_matrix[row][col]);
+            r.material = resolve_material(material_matrix[row][col]);
             regions[ix][iy] = r;
         }
     }
@@ -70,6 +72,18 @@ Grid::Grid(double x_world, double y_world,
     bc_right_  = parse_boundary_type(bc_right);
     bc_bottom_ = parse_boundary_type(bc_bottom);
     bc_top_    = parse_boundary_type(bc_top);
+}
+
+MaterialInfo Grid::resolve_material(const std::string& name) const {
+    if (custom_materials_.count(name)) {
+        MaterialInfo m;
+        m.symbol = name;
+        m.mat_code = -1;
+        m.A = 0.0;
+        m.atom_density = 0.0;
+        return m;
+    }
+    return get_material_info(name);
 }
 
 bool Grid::find_index(double x, double y, int& ix, int& iy) const {
@@ -160,7 +174,7 @@ void Grid::add_circle(double cx, double cy, double r, const std::string& materia
     c.cx = cx;
     c.cy = cy;
     c.r = r;
-    c.material = get_material_info(material_name);
+    c.material = resolve_material(material_name);
     circles.push_back(c);
 }
 

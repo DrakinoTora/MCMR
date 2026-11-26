@@ -2,6 +2,7 @@
 #include "material.hpp"
 #include <vector>
 #include <string>
+#include <set>
 
 // region in grid: boundary + material
 struct Region {
@@ -32,6 +33,14 @@ private:
 
     BoundaryType bc_left_, bc_right_, bc_bottom_, bc_top_;
 
+    // Material names that are NOT chemical elements but user-defined mixtures
+    // (e.g. "fuel"). They bypass get_material_info() and resolve to a
+    // MaterialInfo whose symbol is the name itself, mat_code = -1 (no
+    // continuous-energy data) -- the multi-group engine keys its data on that
+    // symbol. Matched EXACTLY (callers pass the canonical spelling).
+    std::set<std::string> custom_materials_;
+    MaterialInfo resolve_material(const std::string& name) const;
+
 public:
     Grid(double x_world, double y_world,
          const std::vector<double>& x_grid,
@@ -40,7 +49,8 @@ public:
          const std::string& bc_left  = "vacuum",
          const std::string& bc_right = "vacuum",
          const std::string& bc_bottom = "vacuum",
-         const std::string& bc_top   = "vacuum");
+         const std::string& bc_top   = "vacuum",
+         const std::vector<std::string>& custom_materials = {});
 
     double world_max_x() const { return x_edges.back(); }
     double world_max_y() const { return y_edges.back(); }

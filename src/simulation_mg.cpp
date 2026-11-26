@@ -29,10 +29,11 @@ SimulationMG::SimulationMG(int N, double x_world, double y_world,
                         const std::string& bc_top,
                         const std::string& bc_bot,
                         const std::string& bc_left,
-                        const std::string& bc_right)
+                        const std::string& bc_right,
+                        const std::vector<std::string>& custom_materials)
     : N_particles(N),
       grid(x_world, y_world, x_grid, y_grid, material_matrix,
-           bc_left, bc_right, bc_bot, bc_top),
+           bc_left, bc_right, bc_bot, bc_top, custom_materials),
       max_history_save(max_save),
       // 0 (unset) falls back to one tally cell per world unit -- e.g. a
       // 60x50 world defaults to a 60x50 tally grid (1x1 cells)
@@ -88,6 +89,116 @@ SimulationMG::SimulationMG(int N, double x_world, double y_world,
         throw std::invalid_argument("sum of all sources (grid cells + circles) must be greater than 0");
 }
 
+SimulationMG::GroupComp SimulationMG::build_component(
+    int n_groups_, const std::string& what,
+    const std::vector<double>& st,
+    const std::vector<double>& ss,
+    const std::vector<double>& sf,
+    const std::vector<double>& nu_m,
+    const std::vector<double>& chi_f,
+    const std::vector<std::vector<double>>& chi_s
+) {
+    if (static_cast<int>(st.size()) != n_groups_)
+        throw std::invalid_argument("sigma_t for " + what + " must have exactly n_groups elements");
+    if (static_cast<int>(ss.size()) != n_groups_)
+        throw std::invalid_argument("sigma_s missing or wrong length for " + what);
+    if (static_cast<int>(sf.size()) != n_groups_)
+        throw std::invalid_argument("sigma_f wrong length for " + what);
+    if (static_cast<int>(nu_m.size()) != n_groups_)
+        throw std::invalid_argument("nu wrong length for " + what);
+
+    for (int g = 0; g < n_groups_; ++g) {
+        if (ss[g] + sf[g] > st[g] + 1e-12)
+            throw std::invalid_argument("sigma_s + sigma_f exceeds sigma_t at group " + std::to_string(g) +
+                                         " for " + what);
+        if (nu_m[g] < 0.0)
+            throw std::invalid_argument("nu can't be negative at group " + std::to_string(g) +
+                                         " for " + what);
+    }
+
+    GroupComp comp;
+    comp.sigma_t = st;
+    comp.sigma_s = ss;
+    comp.sigma_f = sf;
+    comp.nu = nu_m;
+
+    // chi_fission is optional, but "absent" means something different from
+    // zeros (inherit the parent's group), so only a component that really
+    // gives a chi gets one
+    if (!chi_f.empty()) {
+        if (static_cast<int>(chi_f.size()) != n_groups_)
+            throw std::invalid_argument("chi_fission for " + what + " must have exactly n_groups elements");
+        double total = 0.0;
+        for (int g = 0; g < n_groups_; ++g) {
+            if (!std::isfinite(chi_f[g]) || chi_f[g] < 0.0)
+                throw std::invalid_argument("chi_fission must be finite and non-negative, got " +
+                                             std::to_string(chi_f[g]) + " at group " + std::to_string(g) +
+                                             " for " + what);
+            total += chi_f[g];
+        }
+        if (!(total > 0.0))
+            throw std::invalid_argument("chi_fission for " + what +
+                                         " must have a positive sum (can't normalize all zeros)");
+
+        std::vector<double> cdf(n_groups_);
+        double running = 0.0;
+        for (int g = 0; g < n_groups_; ++g) {
+            running += chi_f[g];
+            cdf[g] = running / total;
+        }
+        cdf.back() = 1.0;  // kill any rounding gap, so a draw u < 1 always lands on a group
+        comp.has_chi_f = true;
+        comp.chi_cdf = std::move(cdf);
+    }
+
+    // same for chi_scatter: only a component that really gives a matrix gets one
+    // ("absent" = the older uniform [0, g] rule), stored as one cdf per row
+    if (!chi_s.empty()) {
+        if (static_cast<int>(chi_s.size()) != n_groups_)
+            throw std::invalid_argument("chi_scatter for " + what +
+                                         " must have exactly n_groups rows (one per group before the scatter)");
+
+        std::vector<std::vector<double>> cdf_rows(n_groups_);
+        for (int g = 0; g < n_groups_; ++g) {
+            const auto& row = chi_s[g];
+            if (static_cast<int>(row.size()) != n_groups_)
+                throw std::invalid_argument("chi_scatter row " + std::to_string(g) + " for " + what +
+                                             " must have exactly n_groups elements");
+            double total = 0.0;
+            for (int j = 0; j < n_groups_; ++j) {
+                if (!std::isfinite(row[j]) || row[j] < 0.0)
+                    throw std::invalid_argument("chi_scatter must be finite and non-negative, got " +
+                                                 std::to_string(row[j]) + " at row " + std::to_string(g) +
+                                                 ", column " + std::to_string(j) + " for " + what);
+                total += row[j];
+            }
+
+            std::vector<double> cdf(n_groups_);
+            if (total > 0.0) {
+                double running = 0.0;
+                for (int j = 0; j < n_groups_; ++j) {
+                    running += row[j];
+                    cdf[j] = running / total;
+                }
+                cdf.back() = 1.0;  // kill any rounding gap, so a draw u < 1 always lands on a group
+            } else {
+                // nothing to normalize. Only fine if neutrons never scatter out of group g
+                if (ss[g] > 0.0)
+                    throw std::invalid_argument("chi_scatter row " + std::to_string(g) + " for " + what +
+                                                 " sums to zero, but sigma_s[" + std::to_string(g) +
+                                                 "] > 0 (a scattered neutron would have nowhere to go)");
+                // never sampled; park a harmless "stay in group g" row
+                for (int j = 0; j < n_groups_; ++j) cdf[j] = (j >= g) ? 1.0 : 0.0;
+            }
+            cdf_rows[g] = std::move(cdf);
+        }
+        comp.has_chi_s = true;
+        comp.chi_scatter_cdf = std::move(cdf_rows);
+    }
+
+    return comp;
+}
+
 void SimulationMG::set_group_data(
     int n_groups_,
     const std::map<std::string, std::vector<double>>& sigma_t_,
@@ -100,134 +211,91 @@ void SimulationMG::set_group_data(
     if (n_groups_ <= 0)
         throw std::invalid_argument("n_groups must be positive");
 
-    // sigma_f and nu are optional per material: a material missing from those maps
-    // gets zeros (no fission), so run() can always index them by material symbol
-    std::map<std::string, std::vector<double>> sf_full, nu_full;
-    // chi_fission is optional too, but "absent" means something different from
-    // zeros (inherit the parent's group), so only materials that really give
-    // a chi get an entry here
-    std::map<std::string, std::vector<double>> chi_cdf_full;
-    // same for chi_scatter: only materials that really give a matrix get an entry
-    // ("absent" = the older uniform [0, g] rule), stored as one cdf per row
-    std::map<std::string, std::vector<std::vector<double>>> chi_scatter_cdf_full;
+    // Built into a local map and only swapped in once EVERY material validated,
+    // so a failed call leaves any previous data intact.
+    std::map<std::string, GroupMat> built;
 
     for (const auto& kv : sigma_t_) {
         const std::string& name = kv.first;
-        if (static_cast<int>(kv.second.size()) != n_groups_)
-            throw std::invalid_argument("sigma_t for material '" + name +
-                                         "' must have exactly n_groups elements");
-        if (!sigma_s_.count(name) || static_cast<int>(sigma_s_.at(name).size()) != n_groups_)
-            throw std::invalid_argument("sigma_s missing or wrong length for material '" + name + "'");
+        const std::string what = "material '" + name + "'";
 
-        const auto& st = kv.second;
-        const auto& ss = sigma_s_.at(name);
+        // sigma_f and nu are optional per material: a material missing from those
+        // maps gets zeros (no fission). sigma_s is mandatory: a missing one is
+        // passed on as an empty vector, which build_component reports.
+        const std::vector<double> none;
+        const std::vector<double> zeros(n_groups_, 0.0);
+        const auto ss_it = sigma_s_.find(name);
+        const auto sf_it = sigma_f_.find(name);
+        const auto nu_it = nu_.find(name);
+        const auto cf_it = chi_fission_.find(name);
+        const auto cs_it = chi_scatter_.find(name);
+        static const std::vector<std::vector<double>> no_matrix;
 
-        std::vector<double> sf(n_groups_, 0.0);
-        if (sigma_f_.count(name)) {
-            if (static_cast<int>(sigma_f_.at(name).size()) != n_groups_)
-                throw std::invalid_argument("sigma_f wrong length for material '" + name + "'");
-            sf = sigma_f_.at(name);
-        }
+        GroupComp comp = build_component(
+            n_groups_, what, kv.second,
+            ss_it != sigma_s_.end() ? ss_it->second : none,
+            sf_it != sigma_f_.end() ? sf_it->second : zeros,
+            nu_it != nu_.end() ? nu_it->second : zeros,
+            cf_it != chi_fission_.end() ? cf_it->second : none,
+            cs_it != chi_scatter_.end() ? cs_it->second : no_matrix);
 
-        std::vector<double> nu_m(n_groups_, 0.0);
-        if (nu_.count(name)) {
-            if (static_cast<int>(nu_.at(name).size()) != n_groups_)
-                throw std::invalid_argument("nu wrong length for material '" + name + "'");
-            nu_m = nu_.at(name);
-        }
-
-        for (int g = 0; g < n_groups_; ++g) {
-            if (ss[g] + sf[g] > st[g] + 1e-12)
-                throw std::invalid_argument("sigma_s + sigma_f exceeds sigma_t at group " + std::to_string(g) +
-                                             " for material '" + name + "'");
-            if (nu_m[g] < 0.0)
-                throw std::invalid_argument("nu can't be negative at group " + std::to_string(g) +
-                                             " for material '" + name + "'");
-        }
-
-        sf_full[name] = sf;
-        nu_full[name] = nu_m;
-
-        auto chi_it = chi_fission_.find(name);
-        if (chi_it != chi_fission_.end() && !chi_it->second.empty()) {
-            const auto& chi = chi_it->second;
-            if (static_cast<int>(chi.size()) != n_groups_)
-                throw std::invalid_argument("chi_fission for material '" + name +
-                                             "' must have exactly n_groups elements");
-            double total = 0.0;
-            for (int g = 0; g < n_groups_; ++g) {
-                if (!std::isfinite(chi[g]) || chi[g] < 0.0)
-                    throw std::invalid_argument("chi_fission must be finite and non-negative, got " +
-                                                 std::to_string(chi[g]) + " at group " + std::to_string(g) +
-                                                 " for material '" + name + "'");
-                total += chi[g];
-            }
-            if (!(total > 0.0))
-                throw std::invalid_argument("chi_fission for material '" + name +
-                                             "' must have a positive sum (can't normalize all zeros)");
-
-            std::vector<double> cdf(n_groups_);
-            double running = 0.0;
-            for (int g = 0; g < n_groups_; ++g) {
-                running += chi[g];
-                cdf[g] = running / total;
-            }
-            cdf.back() = 1.0;  // kill any rounding gap, so a draw u < 1 always lands on a group
-            chi_cdf_full[name] = std::move(cdf);
-        }
-
-        auto cs_it = chi_scatter_.find(name);
-        if (cs_it != chi_scatter_.end() && !cs_it->second.empty()) {
-            const auto& mat = cs_it->second;
-            if (static_cast<int>(mat.size()) != n_groups_)
-                throw std::invalid_argument("chi_scatter for material '" + name +
-                                             "' must have exactly n_groups rows (one per group before the scatter)");
-
-            std::vector<std::vector<double>> cdf_rows(n_groups_);
-            for (int g = 0; g < n_groups_; ++g) {
-                const auto& row = mat[g];
-                if (static_cast<int>(row.size()) != n_groups_)
-                    throw std::invalid_argument("chi_scatter row " + std::to_string(g) + " for material '" + name +
-                                                 "' must have exactly n_groups elements");
-                double total = 0.0;
-                for (int j = 0; j < n_groups_; ++j) {
-                    if (!std::isfinite(row[j]) || row[j] < 0.0)
-                        throw std::invalid_argument("chi_scatter must be finite and non-negative, got " +
-                                                     std::to_string(row[j]) + " at row " + std::to_string(g) +
-                                                     ", column " + std::to_string(j) + " for material '" + name + "'");
-                    total += row[j];
-                }
-
-                std::vector<double> cdf(n_groups_);
-                if (total > 0.0) {
-                    double running = 0.0;
-                    for (int j = 0; j < n_groups_; ++j) {
-                        running += row[j];
-                        cdf[j] = running / total;
-                    }
-                    cdf.back() = 1.0;  // kill any rounding gap, so a draw u < 1 always lands on a group
-                } else {
-                    // nothing to normalize. Only fine if neutrons never scatter out of group g
-                    if (ss[g] > 0.0)
-                        throw std::invalid_argument("chi_scatter row " + std::to_string(g) + " for material '" + name +
-                                                     "' sums to zero, but sigma_s[" + std::to_string(g) +
-                                                     "] > 0 (a scattered neutron would have nowhere to go)");
-                    // never sampled; park a harmless "stay in group g" row
-                    for (int j = 0; j < n_groups_; ++j) cdf[j] = (j >= g) ? 1.0 : 0.0;
-                }
-                cdf_rows[g] = std::move(cdf);
-            }
-            chi_scatter_cdf_full[name] = std::move(cdf_rows);
-        }
+        // a plain material is a mixture of ONE component: totals == the component
+        GroupMat mat;
+        mat.sigma_t = comp.sigma_t;
+        mat.sigma_s = comp.sigma_s;
+        mat.sigma_f = comp.sigma_f;
+        mat.comps.push_back(std::move(comp));
+        built[name] = std::move(mat);
     }
 
     n_groups = n_groups_;
-    sigma_t = sigma_t_;
-    sigma_s = sigma_s_;
-    sigma_f = sf_full;
-    nu = nu_full;
-    chi_cdf = chi_cdf_full;
-    chi_scatter_cdf = chi_scatter_cdf_full;
+    materials = std::move(built);
+}
+
+void SimulationMG::add_mixture(
+    const std::string& name,
+    const std::vector<std::string>& component_names,
+    const std::vector<std::vector<double>>& sigma_t_,
+    const std::vector<std::vector<double>>& sigma_s_,
+    const std::vector<std::vector<double>>& sigma_f_,
+    const std::vector<std::vector<double>>& nu_,
+    const std::vector<std::vector<double>>& chi_fission_,
+    const std::vector<std::vector<std::vector<double>>>& chi_scatter_
+) {
+    if (n_groups <= 0)
+        throw std::invalid_argument("set_group_data() must be called before add_mixture()");
+    if (name.empty())
+        throw std::invalid_argument("mixture name can't be empty");
+    if (materials.count(name))
+        throw std::invalid_argument("material '" + name + "' is already defined -- a mixture can't "
+                                     "reuse the name of another material");
+
+    const size_t n = component_names.size();
+    if (n == 0)
+        throw std::invalid_argument("mixture '" + name + "' needs at least one component");
+    if (sigma_t_.size() != n || sigma_s_.size() != n || sigma_f_.size() != n || nu_.size() != n ||
+        chi_fission_.size() != n || chi_scatter_.size() != n)
+        throw std::invalid_argument("mixture '" + name + "': every per-component argument must have "
+                                     "one entry per component (" + std::to_string(n) + ")");
+
+    GroupMat mat;
+    mat.sigma_t.assign(n_groups, 0.0);
+    mat.sigma_s.assign(n_groups, 0.0);
+    mat.sigma_f.assign(n_groups, 0.0);
+
+    for (size_t i = 0; i < n; ++i) {
+        const std::string what = "component '" + component_names[i] + "' of mixture '" + name + "'";
+        GroupComp comp = build_component(n_groups, what, sigma_t_[i], sigma_s_[i], sigma_f_[i],
+                                         nu_[i], chi_fission_[i], chi_scatter_[i]);
+        for (int g = 0; g < n_groups; ++g) {
+            mat.sigma_t[g] += comp.sigma_t[g];
+            mat.sigma_s[g] += comp.sigma_s[g];
+            mat.sigma_f[g] += comp.sigma_f[g];
+        }
+        mat.comps.push_back(std::move(comp));
+    }
+
+    materials[name] = std::move(mat);
 }
 
 void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, int g, int ix, int iy,
@@ -256,13 +324,13 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
                     "(sigma_t - sigma_s - sigma_f) and the geometry's boundary conditions.");
         }
         const MaterialInfo& cur_mat = grid.material_at(x, y, ix, iy);
-        const auto& st = sigma_t.at(cur_mat.symbol);
-        const auto& ss = sigma_s.at(cur_mat.symbol);
-        const auto& sf = sigma_f.at(cur_mat.symbol);
+        const GroupMat& mat = materials.at(cur_mat.symbol);
 
-        double Sigma_t = st[g];
-        double Sigma_s = ss[g];
-        double Sigma_f = sf[g];
+        // TOTALS over the material's components: they set the distance to
+        // collision and the flux / reaction-rate tallies of this segment
+        double Sigma_t = mat.sigma_t[g];
+        double Sigma_s = mat.sigma_s[g];
+        double Sigma_f = mat.sigma_f[g];
         double Sigma_a = Sigma_t - Sigma_s - Sigma_f; // pure capture
 
         double R = dist_R(gen);
@@ -308,9 +376,36 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
 
         if (save_history) { h_x->push_back(x); h_y->push_back(y); }
 
-        // pick event by slicing [0, Sigma_t) into scatter / capture / fission
-        double P = dist_R(gen) * Sigma_t;
-        if (P < Sigma_s) {
+        // Which nuclide was hit? Only a mixture needs a draw: nuclide i is chosen
+        // with probability Sigma_t,i(g) / Sigma_t(g), by slicing [0, Sigma_t) into
+        // one interval per component. A one-component material skips the draw
+        // entirely (so it consumes exactly the random numbers it always did).
+        const GroupComp* comp = &mat.comps[0];
+        double Sigma_t_ev = Sigma_t, Sigma_s_ev = Sigma_s, Sigma_a_ev = Sigma_a;
+        if (mat.comps.size() > 1) {
+            const double u = dist_R(gen) * Sigma_t;
+            double acc = 0.0;
+            size_t sel = 0, last_positive = 0;
+            bool found = false;
+            for (size_t i = 0; i < mat.comps.size(); ++i) {
+                const double w = mat.comps[i].sigma_t[g];
+                if (w > 0.0) last_positive = i;
+                acc += w;
+                if (u < acc) { sel = i; found = true; break; }
+            }
+            // u < Sigma_t, so only floating-point rounding of the running sum can
+            // get here; fall back to the last nuclide that can collide at all
+            if (!found) sel = last_positive;
+            comp = &mat.comps[sel];
+            Sigma_t_ev = comp->sigma_t[g];
+            Sigma_s_ev = comp->sigma_s[g];
+            Sigma_a_ev = Sigma_t_ev - Sigma_s_ev - comp->sigma_f[g];
+        }
+
+        // pick event by slicing [0, Sigma_t,i) into scatter / capture / fission,
+        // using the data of the nuclide that was hit
+        double P = dist_R(gen) * Sigma_t_ev;
+        if (P < Sigma_s_ev) {
             // isotropic scatter. New group: row g of this material's chi_scatter if it has
             // one (a draw from that row's cdf -- any group is allowed), otherwise the
             // older rule, uniform in [0, g]
@@ -318,9 +413,8 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
             mu_x = std::cos(phi);
             mu_y = std::sin(phi);
 
-            const auto cs_it = chi_scatter_cdf.find(cur_mat.symbol);
-            if (cs_it != chi_scatter_cdf.end()) {
-                const std::vector<double>& row_cdf = cs_it->second[g];
+            if (comp->has_chi_s) {
+                const std::vector<double>& row_cdf = comp->chi_scatter_cdf[g];
                 // first group whose cumulative probability exceeds u. Columns with
                 // probability 0 repeat the previous cdf value, so they are never picked.
                 double u = dist_R(gen);
@@ -329,23 +423,22 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
                 std::uniform_int_distribution<int> dist_newg(0, g);
                 g = dist_newg(gen);
             }
-        } else if (P < Sigma_s + Sigma_a) {
+        } else if (P < Sigma_s_ev + Sigma_a_ev) {
             alive = false;
             results.add_absorp_hit(x, y);
         } else {
             // fission: the parent dies here, its children go into the fission bank.
             // position = parent's position,
             // direction = a fresh isotropic direction for EACH child,
-            // group = drawn for EACH child from this material's chi_fission
-            //         (independent of the parent's group g); if the material
+            // group = drawn for EACH child from the chi_fission of the nuclide that fissioned
+            //         (independent of the parent's group g); if the nuclide
             //         has no chi_fission, the child just inherits g
             alive = false;
             results.add_fission_hit(x, y);
 
-            const auto chi_it = chi_cdf.find(cur_mat.symbol);
-            const std::vector<double>* cdf = (chi_it != chi_cdf.end()) ? &chi_it->second : nullptr;
+            const std::vector<double>* cdf = comp->has_chi_f ? &comp->chi_cdf : nullptr;
 
-            int n_children = sample_fission_neutrons(nu.at(cur_mat.symbol)[g] / k_current, gen);
+            int n_children = sample_fission_neutrons(comp->nu[g] / k_current, gen);
             for (int k = 0; k < n_children; ++k) {
                 double child_phi = dist_phi(gen);
                 int child_g = g;
