@@ -1,0 +1,38 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<mcmr_group_materials n_groups="3">
+  <isotope name="U235">
+    <sigma_t>7.0,40.0,700.0</sigma_t>
+    <sigma_s>5.5,12.0,15.0</sigma_s>
+    <sigma_f>1.2,25.0,580.0</sigma_f>
+    <nu>2.45,2.43,2.42</nu>
+    <chi_fission>0.8,0.2,0.0</chi_fission>
+    <chi_scatter>
+      <row>0.6,0.3,0.1</row>
+      <row>0.0,0.7,0.3</row>
+      <row>0.0,0.0,1.0</row>
+    </chi_scatter>
+  </isotope>
+  <isotope name="U238">
+    <sigma_t>8.0,30.0,12.0</sigma_t>
+    <sigma_s>6.5,9.0,9.0</sigma_s>
+    <sigma_f>0.3,0.0,0.0</sigma_f>
+    <nu>2.8,2.8,2.8</nu>
+    <chi_fission>0.8,0.2,0.0</chi_fission>
+    <chi_scatter>
+      <row>0.7,0.2,0.1</row>
+      <row>0.0,0.8,0.2</row>
+      <row>0.0,0.0,1.0</row>
+    </chi_scatter>
+  </isotope>
+  <isotope name="C">
+    <sigma_t>2.6,4.7,4.704</sigma_t>
+    <sigma_s>2.6,4.7,4.7</sigma_s>
+    <sigma_f>0.0,0.0,0.0</sigma_f>
+    <nu>0.0,0.0,0.0</nu>
+    <chi_scatter>
+      <row>0.5,0.4,0.1</row>
+      <row>0.0,0.5,0.5</row>
+      <row>0.0,0.0,1.0</row>
+    </chi_scatter>
+  </isotope>
+</mcmr_group_materials>

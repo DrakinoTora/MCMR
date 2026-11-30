@@ -1,0 +1,44 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<mcmr_world>
+  <dimensions x_world="40" y_world="40" />
+  <grid>
+    <x_grid>10,20,30</x_grid>
+    <y_grid>10,20,30</y_grid>
+  </grid>
+  <boundary top="reflective" bottom="reflective" left="vacuum" right="vacuum" />
+  <materials>
+    <row index="0">moderator,moderator,moderator,moderator</row>
+    <row index="1">moderator,moderator,moderator,moderator</row>
+    <row index="2">moderator,moderator,moderator,moderator</row>
+    <row index="3">moderator,moderator,moderator,moderator</row>
+  </materials>
+  <sources>
+    <row index="0">0,0,0,0</row>
+    <row index="1">0,0,0,0</row>
+    <row index="2">0,0,0,0</row>
+    <row index="3">0,0,0,0</row>
+  </sources>
+  <circles>
+    <circle cx="15.0" cy="35.0" r="4" material="fuel" source="1" />
+    <circle cx="25.0" cy="35.0" r="4" material="fuel" source="1" />
+    <circle cx="5.0" cy="25.0" r="4" material="fuel" source="1" />
+    <circle cx="15.0" cy="25.0" r="4" material="fuel" source="2" />
+    <circle cx="25.0" cy="25.0" r="4" material="fuel" source="2" />
+    <circle cx="35.0" cy="25.0" r="4" material="fuel" source="1" />
+    <circle cx="5.0" cy="15.0" r="4" material="fuel" source="1" />
+    <circle cx="15.0" cy="15.0" r="4" material="fuel" source="2" />
+    <circle cx="25.0" cy="15.0" r="4" material="fuel" source="2" />
+    <circle cx="35.0" cy="15.0" r="4" material="fuel" source="1" />
+    <circle cx="15.0" cy="5.0" r="4" material="fuel" source="1" />
+    <circle cx="25.0" cy="5.0" r="4" material="fuel" source="1" />
+  </circles>
+  <mixtures>
+    <mixture name="moderator">
+      <component isotope="C" density="0.085" />
+    </mixture>
+    <mixture name="fuel">
+      <component isotope="U235" density="0.0017" />
+      <component isotope="U238" density="0.0462" />
+    </mixture>
+  </mixtures>
+</mcmr_world>
