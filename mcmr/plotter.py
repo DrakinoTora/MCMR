@@ -154,18 +154,29 @@ class ResultsPlotter:
         # <row index="0"> = BOTTOM row (y=0), same as imshow(origin="lower")
         # float so this works for both integer event counts and the
         # fractional-length flux_tally
-        data = sum(
-            np.array([[float(v) for v in row.text.split(",")] for row in e.findall("row")])
-            for e in els
-        )
+        data = sum(self._read_grid(e) for e in els)
 
+        self._draw_grid(data, nx, ny, dx, dy, title, cmap, cbar_label, world_xml,
+                        zero_note=(f"[mcmr] Note: <{tag}> is entirely zero in this results XML -- "
+                                   "either no such event occurred, or (for fission_tally on a "
+                                   "continuous-mode run) the engine has no fission model at all "
+                                   "in that mode, so it's expected to stay zero."))
+
+    @staticmethod
+    def _read_grid(el):
+        """<row index="0"> = BOTTOM row (y=0), same as imshow(origin="lower")."""
+        return np.array([[float(v) for v in row.text.split(",")] for row in el.findall("row")])
+
+    def _draw_grid(self, data, nx, ny, dx, dy, title, cmap, cbar_label, world_xml=None, zero_note=None):
         x_world = nx * dx
         y_world = ny * dy
 
         fig, ax = plt.subplots(figsize=(8, 7))
+        cm = plt.get_cmap(cmap).copy()
+        cm.set_bad("lightgray")  # NaN cells (e.g. relative error where the tally is 0)
         im = ax.imshow(
-            data, origin="lower", extent=[0, x_world, 0, y_world],
-            cmap=cmap, interpolation="nearest", zorder=0,
+            np.ma.masked_invalid(data), origin="lower", extent=[0, x_world, 0, y_world],
+            cmap=cm, interpolation="nearest", zorder=0,
         )
         cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
         cbar.set_label(cbar_label)
@@ -185,11 +196,8 @@ class ResultsPlotter:
                 ))
             x_world, y_world = w.x_world, w.y_world
 
-        if data.max() == 0:
-            print(f"[mcmr] Note: <{tag}> is entirely zero in this results XML -- "
-                "either no such event occurred, or (for fission_tally on a "
-                "continuous-mode run) the engine has no fission model at all "
-                "in that mode, so it's expected to stay zero.")
+        if zero_note and np.nanmax(np.nan_to_num(data)) == 0:
+            print(zero_note)
 
         ax.set_xlim(0, x_world)
         ax.set_ylim(0, y_world)
@@ -241,6 +249,91 @@ class ResultsPlotter:
         (0 = fastest). world_xml: optional, overlays grid lines + circle borders."""
         self._region_heatmap("absorp_rate_tally", "absorption rate heatmap (path length x Sigma_a)", "viridis",
                               world_xml=world_xml, cbar_label="Path length x Sigma_a", group=group)
+
+    _SE_TALLIES = {
+        "fission":      ("fission_tally",      "fission event"),
+        "absorp":       ("absorp_tally",       "absorption event"),
+        "flux":         ("flux_tally",         "track-length flux"),
+        "fission_rate": ("fission_rate_tally", "fission rate"),
+        "absorp_rate":  ("absorp_rate_tally",  "absorption rate"),
+    }
+
+    def _select_se(self, tally, group):
+        """Return (value_grid, se_grid, n, el, label) for one tally / group.
+        value_grid = tally total in each cell (all groups summed for group=None),
+        se_grid = SE of the MEAN per history for that same selection."""
+        if tally not in self._SE_TALLIES:
+            raise ValueError(f"tally must be one of {list(self._SE_TALLIES)}, got {tally!r}")
+        tag, label = self._SE_TALLIES[tally]
+
+        n_el = self.root.find(".//summary/n_histories")
+        se_els = self.root.findall(f".//{tag}_se")
+        if n_el is None or not se_els:
+            raise ValueError(
+                f"this results XML has no <{tag}_se> / <n_histories> -- it was produced by "
+                "an engine build without standard errors; rerun the simulation with the current mcmr build."
+            )
+        n = int(n_el.text)
+        se_flag = self.root.find(".//summary/std_error")
+        if se_flag is not None and se_flag.text.strip() == "false":
+            raise ValueError("this run was made with std_error=False, so no standard errors were "
+                             "computed; rerun with world.run(..., std_error=True).")
+        val_els = self.root.findall(f".//{tag}")
+
+        grouped = se_els[0].get("group") is not None
+        if not grouped:
+            if group not in (None, 0):
+                raise ValueError(f"<{tag}> has no energy groups; use group=None")
+            return self._read_grid(val_els[0]), self._read_grid(se_els[0]), n, se_els[0], label
+
+        groups = [e.get("group") for e in se_els]
+        if group is None:
+            want = "all" if "all" in groups else "0"   # single-group run: group 0 IS the total
+            sel = [e for e in se_els if e.get("group") == want][0]
+            value = sum(self._read_grid(e) for e in val_els)
+            if want == "all":
+                label = f"{label}, all groups"
+        else:
+            sel = [e for e in se_els if e.get("group") == str(group)]
+            if not sel:
+                raise ValueError(f"<{tag}_se> has no group {group!r}; available: {groups}")
+            sel = sel[0]
+            value = self._read_grid([e for e in val_els if e.get("group") == str(group)][0])
+            label = f"{label}, group {group}"
+        return value, self._read_grid(sel), n, sel, label
+
+    def get_standard_error(self, tally="flux", group=None, relative=False):
+        """Standard error grid (2D numpy array, row 0 = bottom, like the heatmaps).
+        SE = sqrt((m2 - m1^2)/(n-1)), m1 = mean score per source history in the
+        cell (= tally / n_histories), m2 = mean of the squared per-history score.
+        tally   : "fission", "absorp", "flux", "fission_rate", "absorp_rate"
+        group   : None = all groups summed (per-group tallies), or a group index
+        relative: False -> SE of the mean per history (units: tally / history);
+                  True  -> relative error SE/m1 (unit-free; NaN where the tally is 0).
+                  Multiply the absolute SE by n_histories for the SE of the tally total."""
+        value, se, n, _, _ = self._select_se(tally, group)
+        if not relative:
+            return se
+        mean = value / n if n > 0 else value * np.nan
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(mean > 0, se / mean, np.nan)
+
+    def plot_se_heatmap(self, tally="flux", group=None, relative=False, world_xml=None):
+        """Heatmap of the standard error of a region tally, per cell.
+        tally   : "fission", "absorp", "flux", "fission_rate", "absorp_rate"
+        group   : None = all groups summed, or a group index (per-group tallies)
+        relative: False = absolute SE of the mean per history,
+                  True  = relative error SE/m1 (cells with no score shown gray).
+        world_xml: optional, overlays grid lines + circle borders."""
+        value, se, n, el, label = self._select_se(tally, group)
+        data = self.get_standard_error(tally, group, relative)
+        nx, ny = int(el.get("nx")), int(el.get("ny"))
+        dx, dy = float(el.get("dx")), float(el.get("dy"))
+        if relative:
+            title, cbar = f"relative error ({label})", "SE / mean"
+        else:
+            title, cbar = f"standard error ({label})", "SE of mean per history"
+        self._draw_grid(data, nx, ny, dx, dy, f"{title}  [n = {n}]", "magma", cbar, world_xml)
 
     def plot_k_generations(self, skip=None):
         """Plot k per generation (<k_generations>, group mode only).

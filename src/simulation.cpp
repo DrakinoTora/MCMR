@@ -127,7 +127,7 @@ void Simulation::run(std::optional<std::uint64_t> seed) {
     // accumulate two runs' worth of particles into one Tally.
     results = Tally{};
     results.seed = resolve_seed(seed);
-    results.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y());
+    results.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), 1, std_error_enabled);
 
     py::print("====================================================");
     py::print("              MCMR Simulation Engine               ");
@@ -286,6 +286,8 @@ void Simulation::run(std::optional<std::uint64_t> seed) {
                 results.add_absorp_hit(x, y);
             }
         }
+
+        results.end_history();  // one source particle = one history (for tally standard errors)
 
         if (save_history) {
             results.x_history.push_back(h_x);

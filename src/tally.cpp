@@ -3,7 +3,7 @@
 #include <cmath>
 #include <limits>
 
-void Tally::init_region_tally(int nx, int ny, double x_world, double y_world, int n_groups) {
+void Tally::init_region_tally(int nx, int ny, double x_world, double y_world, int n_groups, bool with_se) {
     tally_nx = nx;
     tally_ny = ny;
     tally_dx = (nx > 0) ? x_world / nx : 0.0;
@@ -15,7 +15,101 @@ void Tally::init_region_tally(int nx, int ny, double x_world, double y_world, in
     flux_tally.assign(n_flux, 0.0);
     fission_rate_tally.assign(n_flux, 0.0);
     absorp_rate_tally.assign(n_flux, 0.0);
+
+    const size_t cells = static_cast<size_t>(nx) * static_cast<size_t>(ny);
+    n_histories = 0;
+    se_enabled = with_se;
+    // disabled: zero-size accumulators, and every add/flush below is skipped
+    const size_t acc_cells = with_se ? cells : 0;
+    fission_acc.init(acc_cells, 1, 1);
+    absorp_acc.init(acc_cells, 1, 1);
+    track_acc.init(acc_cells, flux_groups, 3);
 }
+
+void HistoryAccum::init(size_t cells_, int groups_, int channels_) {
+    cells = cells_;
+    groups = (groups_ > 0) ? groups_ : 1;
+    channels = (channels_ > 0) ? channels_ : 1;
+    buf.assign(cells * groups * channels, 0.0);
+    sum_sq.assign(cells * groups * channels, 0.0);
+    touched.clear();
+    touched.reserve(1024);
+    if (groups > 1) {
+        tot_buf.assign(cells * channels, 0.0);
+        tot_sum_sq.assign(cells * channels, 0.0);
+    } else {
+        tot_buf.clear();
+        tot_sum_sq.clear();
+    }
+    tot_touched.clear();
+}
+
+void HistoryAccum::flush() {
+    const int ch = channels;
+    for (size_t idx : touched) {
+        double* b = &buf[idx * ch];
+        double* q = &sum_sq[idx * ch];
+        if (groups > 1) {
+            const size_t c = idx % cells;
+            double* tb = &tot_buf[c * ch];
+            if (tb[0] == 0.0) tot_touched.push_back(c);
+            for (int k = 0; k < ch; ++k) { q[k] += b[k] * b[k]; tb[k] += b[k]; b[k] = 0.0; }
+        } else {
+            for (int k = 0; k < ch; ++k) { q[k] += b[k] * b[k]; b[k] = 0.0; }
+        }
+    }
+    touched.clear();
+    for (size_t c : tot_touched) {
+        double* tb = &tot_buf[c * ch];
+        double* tq = &tot_sum_sq[c * ch];
+        for (int k = 0; k < ch; ++k) { tq[k] += tb[k] * tb[k]; tb[k] = 0.0; }
+    }
+    tot_touched.clear();
+}
+
+void Tally::end_history() {
+    ++n_histories;
+    if (!se_enabled) return;
+    fission_acc.flush();
+    absorp_acc.flush();
+    track_acc.flush();
+}
+
+namespace {
+// SE = sqrt((m2 - m1^2) / (n - 1)), m1 = sum/n, m2 = sum_sq/n.
+// sum_sq is read with a stride/offset because accumulators interleave channels.
+template <typename T>
+std::vector<double> se_from_moments(const std::vector<T>& sum, const std::vector<double>& sum_sq,
+                                    int stride, int channel, long long n) {
+    std::vector<double> se(sum.size(), 0.0);
+    if (n < 2 || sum_sq.size() != sum.size() * static_cast<size_t>(stride)) return se;
+    const double dn = static_cast<double>(n);
+    for (size_t i = 0; i < sum.size(); ++i) {
+        const double m1 = static_cast<double>(sum[i]) / dn;
+        const double m2 = sum_sq[i * stride + channel] / dn;
+        const double var = (m2 - m1 * m1) / (dn - 1.0);
+        se[i] = var > 0.0 ? std::sqrt(var) : 0.0;
+    }
+    return se;
+}
+
+std::vector<double> se_total(const std::vector<double>& data, const HistoryAccum& acc, int channel, long long n) {
+    if (acc.groups <= 1) return se_from_moments(data, acc.sum_sq, acc.channels, channel, n);
+    std::vector<double> tot(acc.cells, 0.0);
+    for (int g = 0; g < acc.groups; ++g)
+        for (size_t c = 0; c < acc.cells; ++c) tot[c] += data[g * acc.cells + c];
+    return se_from_moments(tot, acc.tot_sum_sq, acc.channels, channel, n);
+}
+}  // namespace
+
+std::vector<double> Tally::fission_tally_se() const      { return se_from_moments(fission_tally, fission_acc.sum_sq, 1, 0, n_histories); }
+std::vector<double> Tally::absorp_tally_se() const       { return se_from_moments(absorp_tally, absorp_acc.sum_sq, 1, 0, n_histories); }
+std::vector<double> Tally::flux_tally_se() const         { return se_from_moments(flux_tally, track_acc.sum_sq, 3, 0, n_histories); }
+std::vector<double> Tally::fission_rate_tally_se() const { return se_from_moments(fission_rate_tally, track_acc.sum_sq, 3, 1, n_histories); }
+std::vector<double> Tally::absorp_rate_tally_se() const  { return se_from_moments(absorp_rate_tally, track_acc.sum_sq, 3, 2, n_histories); }
+std::vector<double> Tally::flux_tally_se_total() const         { return se_total(flux_tally, track_acc, 0, n_histories); }
+std::vector<double> Tally::fission_rate_tally_se_total() const { return se_total(fission_rate_tally, track_acc, 1, n_histories); }
+std::vector<double> Tally::absorp_rate_tally_se_total() const  { return se_total(absorp_rate_tally, track_acc, 2, n_histories); }
 
 namespace {
 size_t cell_index(double x, double y, int tally_nx, int tally_ny, double tally_dx, double tally_dy) {
@@ -30,13 +124,17 @@ size_t cell_index(double x, double y, int tally_nx, int tally_ny, double tally_d
 void Tally::add_fission_hit(double x, double y) {
     if (tally_nx <= 0 || tally_ny <= 0 || tally_dx <= 0.0 || tally_dy <= 0.0)
         return;
-    fission_tally[cell_index(x, y, tally_nx, tally_ny, tally_dx, tally_dy)]++;
+    const size_t idx = cell_index(x, y, tally_nx, tally_ny, tally_dx, tally_dy);
+    fission_tally[idx]++;
+    if (se_enabled) fission_acc.add1(idx, 1.0);
 }
 
 void Tally::add_absorp_hit(double x, double y) {
     if (tally_nx <= 0 || tally_ny <= 0 || tally_dx <= 0.0 || tally_dy <= 0.0)
         return;
-    absorp_tally[cell_index(x, y, tally_nx, tally_ny, tally_dx, tally_dy)]++;
+    const size_t idx = cell_index(x, y, tally_nx, tally_ny, tally_dx, tally_dy);
+    absorp_tally[idx]++;
+    if (se_enabled) absorp_acc.add1(idx, 1.0);
 }
 
 void Tally::add_flux_track(double x0, double y0, double x1, double y1, int group,
@@ -93,9 +191,12 @@ void Tally::add_flux_track(double x0, double y0, double x1, double y1, int group
         double seg_len = (t_next - t) * length;
         if (seg_len > 0.0) {
             const size_t idx = group_offset + static_cast<size_t>(iy) * tally_nx + ix;
+            const double lf = seg_len * sigma_f;
+            const double la = seg_len * sigma_a;
             flux_tally[idx] += seg_len;
-            if (sigma_f != 0.0) fission_rate_tally[idx] += seg_len * sigma_f;
-            if (sigma_a != 0.0) absorp_rate_tally[idx]  += seg_len * sigma_a;
+            if (lf != 0.0) fission_rate_tally[idx] += lf;
+            if (la != 0.0) absorp_rate_tally[idx]  += la;
+            if (se_enabled) track_acc.add3(idx, seg_len, lf, la);  // flux > 0 here, so the cell is always marked
         }
 
         t = t_next;

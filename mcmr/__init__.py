@@ -4,6 +4,7 @@ from .plotter import ResultsPlotter
 from .world import World
 from .geometry import Geometry
 from .group_material import GroupMaterial, GroupIsotope, MaterialLibrary
+from .srac import SracLibrary
 
 __all__ = [
     "Tally",
@@ -15,6 +16,7 @@ __all__ = [
     "GroupMaterial",
     "GroupIsotope",
     "MaterialLibrary",
+    "SracLibrary",
     "load_all_materials",
     "load_cross_section",
 ]

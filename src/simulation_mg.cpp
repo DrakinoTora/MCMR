@@ -471,7 +471,7 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
     // that half, results = Tally{} covers the rest).
     results = Tally{};
     results.seed = resolve_seed(seed);
-    results.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), n_groups);
+    results.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), n_groups, std_error_enabled);
     fission_bank.clear();
     k_current = k;
 
@@ -594,6 +594,7 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
             transport_one(sp.x, sp.y, sp.mu_x, sp.mu_y, sp.g, ix, iy, gen,
                           save_history ? &h_x : nullptr,
                           save_history ? &h_y : nullptr);
+            results.end_history();  // one population member = one history (for tally standard errors)
 
             // trajectory saving resets every generation: the first max_history_save
             // particles OF EACH GENERATION get their own entry, tagged with gen_idx

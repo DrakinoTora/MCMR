@@ -16,14 +16,24 @@ world.add_mixture("water", {"H1": 4.4148e-2, "O16": 2.2074e-2})              # a
 world.run(N=20000, mode="group", group_materials=lib, ...)
 ```
 
-Varian (hamburan termal terikat, keadaan metastabil) dan suhu berbeda per isotop dalam satu run:
+Suhu dan varian per material (hamburan termal terikat, keadaan metastabil) memakai `mcmr.SracLibrary`:
 
 ```python
-import sys; sys.path.insert(0, "tools/srac")
-from srac_library import load_srac
-lib = load_srac("data/srac/library", {"U235": 900, "U238": 900, "O16": 600, "Zr": 600, "H1": (600, "H2O")})
+lib = mcmr.SracLibrary()          # atau SracLibrary("path/ke/library"), atau env MCMR_SRAC_DIR
+lib.temperatures; lib.isotopes("U"); lib.variants("H1")
+
+world.add_mixture("fuel",  {"U235": 1.5122e-3, "U238": 2.1477e-2, "O16": 4.5945e-2}, T=900)
+world.add_mixture("water", {"H1": 4.4148e-2, "O16": 2.2074e-2}, T=600, bound={"H1": "H2O"})
+world.run(N=20000, mode="group", group_materials=lib, ...)    # hanya isotop yang dipakai yang dibaca
 ```
-Demo: `demo/SRAC pincell/srac_pincell_library.py`.
+
+- `T` wajib dan harus salah satu suhu yang tersedia (toleransi 0,5 K); tidak ada interpolasi saat run.
+- Isotop yang tidak disebut di `bound` adalah atom bebas. Metastabil: `bound={"Am242": "m"}`.
+- Semua material harus berupa campuran (`add_mixture`).
+- `T` hanya mengubah grup termal; grup cepat tetap data 293 K.
+- Pustaka ikut `pip install`. Tanpa pustaka: `pip install . -C cmake.define.MCMR_INSTALL_SRAC=OFF`.
+
+Demo: `demo/SRAC pincell/srac_pincell.ipynb`.
 
 Isi folder:
 - `T0293.1K/`, `T0600.0K/`, `T0900.0K/`: `isotopes.xml` (409 isotop atom bebas) dan `variants/` (25 file).

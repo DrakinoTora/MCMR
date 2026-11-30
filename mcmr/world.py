@@ -4,6 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .group_material import canonical_isotope_name
+from .srac import SracLibrary
 
 __all__ = ["World"]
 
@@ -71,6 +72,32 @@ def _validate_mixture(name, components, existing_names=()):
     return canonical
 
 
+def _validate_conditions(name, components, T, bound):
+    """Validate add_mixture()'s T / bound. `components` are the canonical ones.
+    Returns {} for a mixture without conditions, else {"T": K, "bound": {isotope: variant}}.
+    """
+    if T is None:
+        if bound:
+            raise ValueError(f"mixture {name!r}: bound= needs a temperature, give T= as well")
+        return {}
+    if isinstance(T, bool) or not isinstance(T, numbers.Real) or not math.isfinite(T) or T <= 0:
+        raise ValueError(f"mixture {name!r}: T must be a positive temperature in K, got {T!r}")
+    if bound is not None and not isinstance(bound, dict):
+        raise ValueError(f"mixture {name!r}: bound must be a dict {{isotope: variant}}, got {bound!r}")
+
+    variants = {}
+    for isotope, variant in (bound or {}).items():
+        key = canonical_isotope_name(isotope)
+        if key not in components:
+            raise ValueError(f"mixture {name!r}: bound lists {key}, which is not one of its isotopes")
+        if key in variants:
+            raise ValueError(f"mixture {name!r}: bound lists isotope {key} more than once")
+        if not isinstance(variant, str) or not variant:
+            raise ValueError(f"mixture {name!r}: variant of {key} must be a non-empty string, got {variant!r}")
+        variants[key] = variant
+    return {"T": float(T), "bound": variants}
+
+
 class World:
     """Single representation of a simulation world -- geometry, grid, materials, sources, boundary.
 
@@ -120,11 +147,12 @@ class World:
         self.bc_right = bc_right
         self.circles = []  # list of dict(cx, cy, r, material, source)
         self.mixtures = {}  # mixture name -> {canonical isotope name: atom density}
+        self.mixture_conditions = {}  # mixture name -> {"T": K, "bound": {...}} (only if given)
 
     # ------------------------------------------------------------------ #
     # Mixtures -- several isotopes in one material
     # ------------------------------------------------------------------ #
-    def add_mixture(self, name, components):
+    def add_mixture(self, name, components, T=None, bound=None):
         """Define a material made of several isotopes, to be used by name in
         material_matrix / circles (and Geometry regions). Multi-group mode only.
 
@@ -138,7 +166,18 @@ class World:
                      or a plain element ("F" = natural fluorine).
 
         The microscopic (barn) group data of every isotope comes from the
-        MaterialLibrary passed to run(): lib.add_isotope(...).
+        library passed to run(): a MaterialLibrary (lib.add_isotope(...)) or a
+        SracLibrary (data read from disk).
+
+        T     : temperature of this material in K. SracLibrary only (required
+                there): the same isotope may have different temperatures in
+                different materials.
+        bound : {isotope: variant}, e.g. {"H1": "H2O"} or {"H1": "ZrH"}, for
+                bound thermal scattering ("m" = metastable state). Isotopes not
+                listed are free atoms. SracLibrary only.
+
+            world.add_mixture("water", {"H1": 0.0441, "O16": 0.0221},
+                              T=600, bound={"H1": "H2O"})
 
         How a collision in a mixture is resolved: the distance to collision
         uses the sum over isotopes, Sigma_t = sum_i N_i * sigma_t,i(g). When a
@@ -152,7 +191,11 @@ class World:
         the mixture, not the element. Mixture names are case-insensitive, and
         a name can only be defined once.
         """
-        self.mixtures[name] = _validate_mixture(name, components, self.mixtures)
+        canonical = _validate_mixture(name, components, self.mixtures)
+        conditions = _validate_conditions(name, canonical, T, bound)
+        self.mixtures[name] = canonical
+        if conditions:
+            self.mixture_conditions[name] = conditions
         return self  # chainable
 
     def _mixture_for(self, raw, lookup=None):
@@ -272,7 +315,8 @@ class World:
     # ------------------------------------------------------------------ #
     # Run simulation
     # ------------------------------------------------------------------ #
-    def run(self, N, max_save=10, mode="continuous", group_materials=None, n_gen=1, resolution=None, k=1.0, seed=None):
+    def run(self, N, max_save=10, mode="continuous", group_materials=None, n_gen=1, resolution=None, k=1.0, seed=None,
+            std_error=True):
         """Run the Monte Carlo simulation for this world. Returns a Simulation
         (or SimulationMG) object, already .run().
 
@@ -281,7 +325,10 @@ class World:
         mode     : "continuous" (default, unchanged behavior -- Watt spectrum
                    birth + interpolated continuous cross sections) or "group"
                    (discretized energy -- see group_materials below).
-        group_materials : required when mode="group". A mcmr.MaterialLibrary
+        group_materials : required when mode="group". Either a mcmr.SracLibrary
+                   (every material of the world must then be a mixture defined
+                   with T=; only the isotopes used are read), or a
+                   mcmr.MaterialLibrary
                    holding a mcmr.GroupMaterial for every material name used
                    in this world's material_matrix / circles -- except the names
                    defined with add_mixture(), whose isotopes need an entry in
@@ -330,6 +377,16 @@ class World:
                    using .tally_nx / .tally_ny) and is written to
                    <region_tally> in the results XML by export_xml().
 
+        std_error : True (default) = also compute the standard error of every
+                   region tally per cell, from per-history moments:
+                   SE = sqrt((m2 - m1^2)/(n-1)), n = number of source histories,
+                   m1 = mean score per history in the cell (= tally / n),
+                   m2 = mean of the squared per-history score. Available as
+                   sim.get_tally().flux_tally_se, .absorp_tally_se, ...,
+                   .flux_tally_se_total (all groups), and in the results XML as
+                   <..._se> blocks; plot with ResultsPlotter.plot_se_heatmap().
+                   False = skip that bookkeeping for speed (all SE are 0).
+
         [row][col] index convention for material_matrix / sources: row=0 is the
         TOPMOST row (highest y), col=0 is the LEFTMOST column (x=0) -- written
         naturally, like drawing a grid on paper.
@@ -351,8 +408,8 @@ class World:
                 raise ValueError("k only applies to mode='group' (continuous has no fission)")
             if n_gen != 1:
                 raise ValueError("n_gen only applies to mode='group' (continuous has no generations)")
-            return self._run_continuous(N, max_save, res_x, res_y, seed)
-        return self._run_group(N, max_save, group_materials, n_gen, res_x, res_y, k, seed)
+            return self._run_continuous(N, max_save, res_x, res_y, seed, std_error)
+        return self._run_group(N, max_save, group_materials, n_gen, res_x, res_y, k, seed, std_error)
 
     @staticmethod
     def _validate_seed(seed):
@@ -385,7 +442,7 @@ class World:
             raise ValueError(f"resolution must be positive, got ({res_x}, {res_y})")
         return res_x, res_y
 
-    def _run_continuous(self, N, max_save, res_x, res_y, seed=None):
+    def _run_continuous(self, N, max_save, res_x, res_y, seed=None, std_error=True):
         from ._mcmr_cpp import Simulation
         from .cross_section import load_all_materials
 
@@ -415,14 +472,16 @@ class World:
         E_tot, Sig_tot, E_scat, Sig_scat = load_all_materials()
         sim.set_cross_sections(E_tot, Sig_tot, E_scat, Sig_scat)
 
+        sim.set_std_error(bool(std_error))
         sim.run(seed)
         return sim
 
-    def _run_group(self, N, max_save, group_materials, n_gen, res_x, res_y, k=1.0, seed=None):
+    def _run_group(self, N, max_save, group_materials, n_gen, res_x, res_y, k=1.0, seed=None, std_error=True):
         from ._mcmr_cpp import SimulationMG, canonical_material_name
 
         if group_materials is None:
-            raise ValueError("mode='group' requires group_materials=<a MaterialLibrary>")
+            raise ValueError("mode='group' requires group_materials=<a MaterialLibrary or SracLibrary>")
+        srac = isinstance(group_materials, SracLibrary)
 
         # Resolve every raw name actually used in this world (material_matrix + circles)
         # to the SAME canonical spelling the C++ engine keys its group data on
@@ -459,6 +518,11 @@ class World:
             )
 
         used_names = set(canonical_of.values())
+        if srac and used_names:
+            raise ValueError(
+                f"SracLibrary holds isotope data only, but material(s) {', '.join(sorted(used_names))} "
+                "are not mixtures: define each with add_mixture(name, {isotope: density}, T=...)"
+            )
         missing = [n for n in used_names if n not in group_materials]
         if missing:
             raise ValueError(f"group_materials is missing data for: {', '.join(sorted(missing))}")
@@ -481,16 +545,11 @@ class World:
         mixtures_data = {}
         for mname in used_mixtures:
             components = self.mixtures[mname]
-            absent = [iso for iso in components if iso not in group_materials.isotopes]
-            if absent:
-                raise ValueError(
-                    f"mixture {mname!r} needs microscopic data for isotope(s): {', '.join(absent)} "
-                    "(add them to group_materials with add_isotope())"
-                )
+            isotope_data = self._isotope_data(mname, group_materials)
             data = {"names": [], "sigma_t": [], "sigma_s": [], "sigma_f": [], "nu": [],
                     "chi_fission": [], "chi_scatter": []}
             for iso_name, density in components.items():
-                iso = group_materials.isotopes[iso_name]
+                iso = isotope_data[iso_name]
                 data["names"].append(iso_name)
                 data["sigma_t"].append([density * v for v in iso.sigma_t])
                 data["sigma_s"].append([density * v for v in iso.sigma_s])
@@ -524,8 +583,40 @@ class World:
             sim.add_mixture(name=mname, component_names=d["names"], sigma_t=d["sigma_t"], sigma_s=d["sigma_s"],
                             sigma_f=d["sigma_f"], nu=d["nu"], chi_fission=d["chi_fission"],
                             chi_scatter=d["chi_scatter"])
+        sim.set_std_error(bool(std_error))
         sim.run(n_gen, k, seed)
         return sim
+
+    def _isotope_data(self, mname, library):
+        """{isotope: GroupIsotope} for one mixture, from either library type."""
+        components = self.mixtures[mname]
+        conditions = self.mixture_conditions.get(mname)
+
+        if isinstance(library, SracLibrary):
+            if conditions is None:
+                raise ValueError(f"mixture {mname!r} has no temperature: use add_mixture(..., T=...)")
+            data = {}
+            for isotope in components:
+                try:
+                    data[isotope] = library.isotope(isotope, conditions["T"], conditions["bound"].get(isotope))
+                except ValueError as exc:
+                    raise ValueError(f"mixture {mname!r}: {exc}") from None
+            return data
+
+        # A MaterialLibrary has one entry per isotope name: running it anyway
+        # would silently ignore the temperature / variant that was asked for.
+        if conditions is not None:
+            raise ValueError(
+                f"mixture {mname!r} sets T/bound, which only a SracLibrary can honour "
+                "(a MaterialLibrary has one data set per isotope)"
+            )
+        absent = [iso for iso in components if iso not in library.isotopes]
+        if absent:
+            raise ValueError(
+                f"mixture {mname!r} needs microscopic data for isotope(s): {', '.join(absent)} "
+                "(add them to group_materials with add_isotope())"
+            )
+        return {iso: library.isotopes[iso] for iso in components}
 
     # ------------------------------------------------------------------ #
     # Save / load to XML
@@ -576,10 +667,15 @@ class World:
         for mname, components in self.mixtures.items():
             m_el = ET.SubElement(mixtures_el, "mixture")
             m_el.set("name", mname)
+            conditions = self.mixture_conditions.get(mname, {})
+            if conditions:
+                m_el.set("T", str(conditions["T"]))  # K
             for isotope, density in components.items():
                 c_el = ET.SubElement(m_el, "component")
                 c_el.set("isotope", isotope)
                 c_el.set("density", str(density))  # atoms/(barn*cm)
+                if isotope in conditions.get("bound", {}):
+                    c_el.set("bound", conditions["bound"][isotope])
 
         tree = ET.ElementTree(root)
         ET.indent(tree, space="  ")
@@ -627,9 +723,13 @@ class World:
         mixtures_el = root.find("mixtures")  # files saved before mixtures existed have none
         if mixtures_el is not None:
             for m_el in mixtures_el.findall("mixture"):
+                components = m_el.findall("component")
+                T = m_el.get("T")  # absent in files without temperature
                 world.add_mixture(
                     m_el.get("name"),
-                    {c.get("isotope"): float(c.get("density")) for c in m_el.findall("component")},
+                    {c.get("isotope"): float(c.get("density")) for c in components},
+                    T=None if T is None else float(T),
+                    bound={c.get("isotope"): c.get("bound") for c in components if c.get("bound")} or None,
                 )
 
         return world

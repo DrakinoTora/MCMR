@@ -87,6 +87,7 @@ private:
     // fixed at construction time, re-applied to `results` at the top of every run()
     int tally_res_x;
     int tally_res_y;
+    bool std_error_enabled = true;  // per-history standard errors of the region tallies
 
     std::vector<double> flat_source_weights;
     int n_grid_cells = 0;
@@ -229,6 +230,8 @@ public:
     //
     // seed: fixed 64-bit seed -> identical results every time (same build/platform).
     // Empty -> a random seed is drawn; it is recorded in get_tally().seed.
+    // Turn the per-history standard-error bookkeeping on/off for the next run() (default on).
+    void set_std_error(bool on) { std_error_enabled = on; }
     void run(int n_gen = 1, double k = 1.0, std::optional<std::uint64_t> seed = std::nullopt);
     void export_xml(const std::string& filename = "mcmr_results_mg.xml");
 

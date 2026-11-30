@@ -3,6 +3,45 @@
 #include <vector>
 #include <string>
 
+// Per-history second-moment accumulator for region tallies, used for their
+// standard errors. A "history" = one source neutron transported until it dies
+// (continuous: one of the N particles; group mode: one population member of
+// one generation -- its fission children are banked, not part of the history).
+// It holds `channels` tallies that always score the SAME index together
+// (track tallies: flux, fission rate, absorption rate), interleaved per index:
+//   buf[idx*channels + c]    : this history's score so far (reset at flush)
+//   sum_sq[idx*channels + c] : sum over finished histories of (score)^2
+// Only indices a history actually touched are flushed/reset, so the cost per
+// history is proportional to the cells it crossed, not to the grid size.
+// For per-group tallies (groups > 1) it also keeps the second moment of the
+// GROUP-SUMMED score per cell (tot_sum_sq), needed for the standard error of
+// the all-group total (which is NOT the sum of the per-group errors).
+struct HistoryAccum {
+    std::vector<double> buf;
+    std::vector<double> sum_sq;
+    std::vector<size_t> touched;
+    std::vector<double> tot_buf;
+    std::vector<double> tot_sum_sq;
+    std::vector<size_t> tot_touched;
+    size_t cells = 0;
+    int groups = 1;
+    int channels = 1;
+
+    void init(size_t cells_, int groups_, int channels_);
+    // channel-0 score must be > 0 whenever the index is scored (it marks the index as touched)
+    void add1(size_t idx, double v0) {
+        double* b = &buf[idx];
+        if (*b == 0.0) touched.push_back(idx);
+        *b += v0;
+    }
+    void add3(size_t idx, double v0, double v1, double v2) {
+        double* b = &buf[idx * 3];
+        if (b[0] == 0.0) touched.push_back(idx);
+        b[0] += v0; b[1] += v1; b[2] += v2;
+    }
+    void flush();
+};
+
 struct Tally {
     // World leakage (vacuum boundaries only), split by which side of the world
     // the neutron escaped through. Replaces the old single `transmission`
@@ -97,6 +136,37 @@ struct Tally {
     // are far less noisy for the same N.
     std::vector<double> fission_rate_tally;
     std::vector<double> absorp_rate_tally;
+
+    // ------------------------------------------------------------------ //
+    // Standard error of every region tally, per cell (and per group).
+    // With n = n_histories and x_i = score of history i in that cell:
+    //   m1 = (1/n) * sum x_i          (= tally value / n, mean per history)
+    //   m2 = (1/n) * sum x_i^2
+    //   SE = s / sqrt(n) = sqrt( (m2 - m1^2) / (n - 1) )
+    // SE is the standard error of m1, i.e. of the MEAN score per source
+    // history (tally / n). Relative error = SE / m1 is unit-free and is the
+    // same for the total (multiply both by n for the SE of the tally total).
+    // ------------------------------------------------------------------ //
+    long long n_histories = 0;
+    bool se_enabled = true;  // false: skip the per-history bookkeeping (faster); all *_se are then 0
+    HistoryAccum fission_acc, absorp_acc;   // 1 channel each (event counts)
+    HistoryAccum track_acc;                 // 3 channels: flux, fission rate, absorption rate
+
+    // Close the current history: fold its per-cell scores into the second
+    // moments and count it. Must be called once after every source history.
+    void end_history();
+
+    // SE per cell, same flat layout as the matching tally.
+    std::vector<double> fission_tally_se() const;
+    std::vector<double> absorp_tally_se() const;
+    std::vector<double> flux_tally_se() const;           // [g][iy][ix]
+    std::vector<double> fission_rate_tally_se() const;   // [g][iy][ix]
+    std::vector<double> absorp_rate_tally_se() const;    // [g][iy][ix]
+    // SE of the all-group total per cell ([iy][ix]); equals group 0 when there is 1 group.
+    std::vector<double> flux_tally_se_total() const;
+    std::vector<double> fission_rate_tally_se_total() const;
+    std::vector<double> absorp_rate_tally_se_total() const;
+
     int tally_nx = 0;
     int tally_ny = 0;
     double tally_dx = 0.0;
@@ -105,7 +175,8 @@ struct Tally {
     // (Re)initialize all tally grids to nx x ny cells covering [0,x_world] x
     // [0,y_world], all zeroed. flux_tally gets n_groups grids (default 1). Called once per run() (after the rest of the
     // Tally is reset) so every fresh run starts from an all-zero grid.
-    void init_region_tally(int nx, int ny, double x_world, double y_world, int n_groups = 1);
+    void init_region_tally(int nx, int ny, double x_world, double y_world, int n_groups = 1,
+                           bool with_se = true);
 
     // Increment the fission_tally / absorp_tally cell containing (x, y) by 1.
     // A point that falls (very slightly, from floating point) outside

@@ -2,6 +2,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <string>
 
 void export_to_xml(const Tally& tally, const std::string& filename) {
     std::ofstream f(filename);
@@ -15,6 +16,8 @@ void export_to_xml(const Tally& tally, const std::string& filename) {
     f << "      <top>"    << tally.leak_top    << "</top>\n";
     f << "    </leakage>\n";
     f << "    <seed>" << tally.seed << "</seed>\n";
+    f << "    <n_histories>" << tally.n_histories << "</n_histories>\n";
+    f << "    <std_error>" << (tally.se_enabled ? "true" : "false") << "</std_error>\n";
     f << "    <time_taken_seconds>" << tally.time_taken << "</time_taken_seconds>\n";
     f << "  </summary>\n";
 
@@ -72,6 +75,37 @@ void export_to_xml(const Tally& tally, const std::string& filename) {
     write_group_grids("flux_tally", tally.flux_tally);
     write_group_grids("fission_rate_tally", tally.fission_rate_tally);
     write_group_grids("absorp_rate_tally", tally.absorp_rate_tally);
+
+    // Standard error per cell: SE = sqrt((m2 - m1^2)/(n-1)) of the MEAN score
+    // per source history (m1 = tally/n, n = <n_histories>). Same grids as the
+    // tallies above. Per-group tallies also get a group="all" block = SE of the
+    // all-group total (only when there is more than one group).
+    auto write_grid = [&](const std::string& open_tag, const std::string& tag,
+                          const std::vector<double>& data, size_t offset) {
+        f << "  <" << open_tag << " nx=\"" << tally.tally_nx << "\" ny=\"" << tally.tally_ny
+          << "\" dx=\"" << tally.tally_dx << "\" dy=\"" << tally.tally_dy << "\">\n";
+        for (int iy_t = 0; iy_t < tally.tally_ny; ++iy_t) {
+            f << "    <row index=\"" << iy_t << "\">";
+            for (int ix_t = 0; ix_t < tally.tally_nx; ++ix_t) {
+                f << data[offset + static_cast<size_t>(iy_t) * tally.tally_nx + ix_t];
+                if (ix_t + 1 != tally.tally_nx) f << ",";
+            }
+            f << "</row>\n";
+        }
+        f << "  </" << tag << ">\n";
+    };
+    write_grid("fission_tally_se", "fission_tally_se", tally.fission_tally_se(), 0);
+    write_grid("absorp_tally_se", "absorp_tally_se", tally.absorp_tally_se(), 0);
+    auto write_group_se = [&](const std::string& tag, const std::vector<double>& per_group,
+                              const std::vector<double>& total) {
+        for (int g = 0; g < tally.flux_groups; ++g)
+            write_grid(tag + " group=\"" + std::to_string(g) + "\"", tag, per_group, g * cells_per_group);
+        if (tally.flux_groups > 1)
+            write_grid(tag + " group=\"all\"", tag, total, 0);
+    };
+    write_group_se("flux_tally_se", tally.flux_tally_se(), tally.flux_tally_se_total());
+    write_group_se("fission_rate_tally_se", tally.fission_rate_tally_se(), tally.fission_rate_tally_se_total());
+    write_group_se("absorp_rate_tally_se", tally.absorp_rate_tally_se(), tally.absorp_rate_tally_se_total());
     
     f << "  <energy_born>\n    ";
     for (size_t i = 0; i < tally.E_born.size(); ++i) {

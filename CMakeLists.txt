@@ -28,3 +28,11 @@ install(DIRECTORY mcmr/ DESTINATION mcmr)
 
 file(GLOB HTML_FILES "${CMAKE_CURRENT_SOURCE_DIR}/data/*.html")
 install(FILES ${HTML_FILES} DESTINATION data)
+
+# SRAC multigroup library (about 57 MB), read by mcmr.SracLibrary. Leave it out with
+#   pip install . -C cmake.define.MCMR_INSTALL_SRAC=OFF
+# and point the environment variable MCMR_SRAC_DIR (or SracLibrary(path)) at a copy.
+option(MCMR_INSTALL_SRAC "Install the SRAC cross-section library with the package" ON)
+if(MCMR_INSTALL_SRAC)
+    install(DIRECTORY data/srac/library DESTINATION mcmr/data/srac)
+endif()

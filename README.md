@@ -17,6 +17,7 @@ MCMR is a high-performance C++17 Monte Carlo Neutron Transport simulation librar
   ```
 
   The distance to collision uses $\Sigma_t = \sum_i N_i \sigma_{t,i}$. At a collision the isotope is drawn with probability $N_i \sigma_{t,i} / \Sigma_t$ (not $N_i$ alone), then the reaction, scatter matrix, $\nu$ and $\chi$ are those of that isotope. Compounds such as UF$_4$ or Li$_2$BeF$_4$ are just mixtures with one entry per isotope or element (give the atom density of each, e.g. `{"U235": .., "U238": .., "F": 4 * N_U}`).
+- **SRAC Library (group mode)**: `mcmr.SracLibrary()` reads the bundled 107-group ENDF/B-VII.0 isotope data directly, with temperature and thermal-scattering variant chosen per material: `add_mixture("water", {...}, T=600, bound={"H1": "H2O"})`. Infinite dilution (no resonance self-shielding); see `data/srac/README.md` and `demo/SRAC pincell/srac_pincell.ipynb`.
 - **Flexible Boundary Conditions**: `vacuum` or `reflective`, set independently per side (top/bottom/left/right).
 - **Self-Contained Cross-Section Data**: built-in nuclear cross-section HTML data parser (BeautifulSoup4 + pandas), with fast linear interpolation for macroscopic cross-sections ($\Sigma_t$ and $\Sigma_s$).
 - **XML Import/Export**: save a `World` definition, a `MaterialLibrary` (group cross sections), and simulation results (particle tallies, trajectories) all to XML, and reload any of them later to re-run or re-plot.
@@ -66,5 +67,5 @@ python3 -c "import mcmr; print(mcmr.__all__)"
 Expected Output:
 
 ```plaintext
-['Tally', 'Simulation', 'SimulationMG', 'ResultsPlotter', 'World', 'Geometry', 'GroupMaterial', 'GroupIsotope', 'MaterialLibrary', 'load_all_materials', 'load_cross_section']
+['Tally', 'Simulation', 'SimulationMG', 'ResultsPlotter', 'World', 'Geometry', 'GroupMaterial', 'GroupIsotope', 'MaterialLibrary', 'SracLibrary', 'load_all_materials', 'load_cross_section']
 ```

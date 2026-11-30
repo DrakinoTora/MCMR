@@ -1,0 +1,33 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<mcmr_world>
+  <dimensions x_world="1.265" y_world="1.265" />
+  <grid>
+    <x_grid />
+    <y_grid />
+  </grid>
+  <boundary top="reflective" bottom="reflective" left="reflective" right="reflective" />
+  <materials>
+    <row index="0">water</row>
+  </materials>
+  <sources>
+    <row index="0">0</row>
+  </sources>
+  <circles>
+    <circle cx="0.6325" cy="0.6325" r="0.476" material="clad" source="0" />
+    <circle cx="0.6325" cy="0.6325" r="0.412" material="fuel" source="1" />
+  </circles>
+  <mixtures>
+    <mixture name="fuel" T="900.0">
+      <component isotope="U235" density="0.0015122" />
+      <component isotope="U238" density="0.021477" />
+      <component isotope="O16" density="0.045945" />
+    </mixture>
+    <mixture name="clad" T="600.0">
+      <component isotope="Zr" density="0.043107" />
+    </mixture>
+    <mixture name="water" T="600.0">
+      <component isotope="H1" density="0.044148" bound="H2O" />
+      <component isotope="O16" density="0.022074" />
+    </mixture>
+  </mixtures>
+</mcmr_world>

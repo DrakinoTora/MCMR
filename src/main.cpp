@@ -47,6 +47,18 @@ PYBIND11_MODULE(_mcmr_cpp, m) {
         .def_readonly("flux_groups", &Tally::flux_groups)
         .def_readonly("fission_rate_tally", &Tally::fission_rate_tally)
         .def_readonly("absorp_rate_tally", &Tally::absorp_rate_tally)
+        // standard error per cell, SE = sqrt((m2 - m1^2)/(n-1)) of the mean score
+        // per history (m1 = tally / n_histories); same flat layout as the tally
+        .def_readonly("n_histories", &Tally::n_histories)
+        .def_readonly("se_enabled", &Tally::se_enabled)
+        .def_property_readonly("fission_tally_se", &Tally::fission_tally_se)
+        .def_property_readonly("absorp_tally_se", &Tally::absorp_tally_se)
+        .def_property_readonly("flux_tally_se", &Tally::flux_tally_se)
+        .def_property_readonly("fission_rate_tally_se", &Tally::fission_rate_tally_se)
+        .def_property_readonly("absorp_rate_tally_se", &Tally::absorp_rate_tally_se)
+        .def_property_readonly("flux_tally_se_total", &Tally::flux_tally_se_total)
+        .def_property_readonly("fission_rate_tally_se_total", &Tally::fission_rate_tally_se_total)
+        .def_property_readonly("absorp_rate_tally_se_total", &Tally::absorp_rate_tally_se_total)
         .def_readonly("tally_nx", &Tally::tally_nx)
         .def_readonly("tally_ny", &Tally::tally_ny)
         .def_readonly("tally_dx", &Tally::tally_dx)
@@ -88,6 +100,7 @@ PYBIND11_MODULE(_mcmr_cpp, m) {
             py::arg("bc_left") = "vacuum",
             py::arg("bc_right") = "vacuum")
         .def("set_cross_sections", &Simulation::set_cross_sections)
+        .def("set_std_error", &Simulation::set_std_error, py::arg("on"))
         .def("run", &Simulation::run, py::arg("seed") = py::none())
         .def("export_xml", &Simulation::export_xml, py::arg("filename") = "mcmr_results.xml")
         .def("get_tally", &Simulation::get_tally);
@@ -138,6 +151,7 @@ PYBIND11_MODULE(_mcmr_cpp, m) {
             py::arg("name"), py::arg("component_names"),
             py::arg("sigma_t"), py::arg("sigma_s"), py::arg("sigma_f"), py::arg("nu"),
             py::arg("chi_fission"), py::arg("chi_scatter"))
+        .def("set_std_error", &SimulationMG::set_std_error, py::arg("on"))
         .def("run", &SimulationMG::run, py::arg("n_gen") = 1, py::arg("k") = 1.0, py::arg("seed") = py::none())
         .def("export_xml", &SimulationMG::export_xml, py::arg("filename") = "mcmr_results_mg.xml")
         .def("get_tally", &SimulationMG::get_tally);
