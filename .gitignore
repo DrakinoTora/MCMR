@@ -8,3 +8,7 @@ __pycache__/
 venv/
 .venv/
 env/
+# SRAC cross-section library: not stored in git (about 220 MB).
+# Install it with: python3 tools/srac/setup_srac_library.py   (see data/srac/README.md)
+data/srac/library/
+srac_raw.zip

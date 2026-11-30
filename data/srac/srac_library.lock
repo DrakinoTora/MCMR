@@ -1,0 +1,25 @@
+{
+ "description": "SRAC public library used by MCMR. Written by tools/srac/setup_srac_library.py --write-lock; commit this file.",
+ "library": "SRAC 2006 public library SRACLIB-EDF70 (ENDF/B-VII.0): PFAST, PTHERMAL, PMCROSS",
+ "source": "SRACLIB-EDF70/pds",
+ "pds": {
+  "pfast": {
+   "sha256": "c1035ee8954acac79139a1a38784715ef1b28fc5e9b9456025a8daaa6322cfd8",
+   "members": 1303
+  },
+  "pthml": {
+   "sha256": "70591e22a666862929d26b69d031bd6ab12ce63a459bc95381bf7bceede41b0d",
+   "members": 1575
+  },
+  "pmcrs": {
+   "sha256": "63a26edacc4e40614a8f21620a064c9669463b72119bae95a8e844660f2bead3",
+   "members": 307
+  }
+ },
+ "download": {
+  "url": "https://drive.google.com/file/d/1YJig8mEMdXzY5ZAwag7Ls94qSDM17MRD/view?usp=sharing",
+  "file": "srac_raw.zip",
+  "sha256": "4f1b46bb3f90e046232ac86648e837f816cd8423ce31e32fda44f9dbe004b9c3",
+  "size_bytes": 65827400
+ }
+}

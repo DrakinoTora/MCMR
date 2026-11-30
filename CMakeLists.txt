@@ -29,10 +29,20 @@ install(DIRECTORY mcmr/ DESTINATION mcmr)
 file(GLOB HTML_FILES "${CMAKE_CURRENT_SOURCE_DIR}/data/*.html")
 install(FILES ${HTML_FILES} DESTINATION data)
 
-# SRAC multigroup library (about 57 MB), read by mcmr.SracLibrary. Leave it out with
+# SRAC multigroup library, read by mcmr.SracLibrary. It is not stored in git: install it first with
+#   python3 tools/srac/setup_srac_library.py
+# Only index.json and mcmr/ (about 156 MB) are installed; raw/ (the SRAC archives) stays in the repo.
+# Leave the library out with
 #   pip install . -C cmake.define.MCMR_INSTALL_SRAC=OFF
 # and point the environment variable MCMR_SRAC_DIR (or SracLibrary(path)) at a copy.
 option(MCMR_INSTALL_SRAC "Install the SRAC cross-section library with the package" ON)
 if(MCMR_INSTALL_SRAC)
-    install(DIRECTORY data/srac/library DESTINATION mcmr/data/srac)
+    set(SRAC_LIBRARY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data/srac/library")
+    if(NOT EXISTS "${SRAC_LIBRARY_DIR}/index.json")
+        message(FATAL_ERROR
+            "SRAC library not found in data/srac/library (it is not stored in git).\n"
+            "Install it first:   python3 tools/srac/setup_srac_library.py\n"
+            "or build without it: pip install . -C cmake.define.MCMR_INSTALL_SRAC=OFF")
+    endif()
+    install(DIRECTORY "${SRAC_LIBRARY_DIR}" DESTINATION mcmr/data/srac PATTERN "raw" EXCLUDE)
 endif()

@@ -17,7 +17,7 @@ MCMR is a high-performance C++17 Monte Carlo Neutron Transport simulation librar
   ```
 
   The distance to collision uses $\Sigma_t = \sum_i N_i \sigma_{t,i}$. At a collision the isotope is drawn with probability $N_i \sigma_{t,i} / \Sigma_t$ (not $N_i$ alone), then the reaction, scatter matrix, $\nu$ and $\chi$ are those of that isotope. Compounds such as UF$_4$ or Li$_2$BeF$_4$ are just mixtures with one entry per isotope or element (give the atom density of each, e.g. `{"U235": .., "U238": .., "F": 4 * N_U}`).
-- **SRAC Library (group mode)**: `mcmr.SracLibrary()` reads the bundled 107-group ENDF/B-VII.0 isotope data directly, with temperature and thermal-scattering variant chosen per material: `add_mixture("water", {...}, T=600, bound={"H1": "H2O"})`. Infinite dilution (no resonance self-shielding); see `data/srac/README.md` and `demo/SRAC pincell/srac_pincell.ipynb`.
+- **SRAC Library (group mode)**: the complete SRAC 2006 public library (ENDF/B-VII.0, 434 isotopes and bound/metastable variants at every tabulated temperature) converted to 107-group MCMR isotope files, e.g. `MaterialLibrary.load("data/srac/library/mcmr/U235/T0600.00K.xml")`. Not stored in git: install it with one command (see [Installation](#installation)). Infinite dilution (no resonance self-shielding); see `data/srac/README.md`. `mcmr.SracLibrary` (per-material `T=` / `bound=`) still reads the previous per-temperature layout and is being updated.
 - **Flexible Boundary Conditions**: `vacuum` or `reflective`, set independently per side (top/bottom/left/right).
 - **Self-Contained Cross-Section Data**: built-in nuclear cross-section HTML data parser (BeautifulSoup4 + pandas), with fast linear interpolation for macroscopic cross-sections ($\Sigma_t$ and $\Sigma_s$).
 - **XML Import/Export**: save a `World` definition, a `MaterialLibrary` (group cross sections), and simulation results (particle tallies, trajectories) all to XML, and reload any of them later to re-run or re-plot.
@@ -51,17 +51,29 @@ cd MCMR
 pip install scikit-build-core pybind11 pandas beautifulsoup4 matplotlib numpy
 ```
 
-3. Build and Install MCMR
+3. Install the SRAC Cross-Section Library
+
+The SRAC library (about 220 MB) is not stored in git. This downloads `srac_raw.zip` (66 MB) from the link recorded in `data/srac/srac_library.lock`, checks it against that file, and builds the MCMR files in `data/srac/library/` (about 15 s; needs only Python 3 and numpy):
+
+```bash
+python3 tools/srac/setup_srac_library.py
+```
+
+If the automatic download fails, download `srac_raw.zip` in a browser from the link shown, then run `python3 tools/srac/setup_srac_library.py --raw-zip ~/Downloads/srac_raw.zip`. With SRAC installed on the computer, `--pds <SRACLIB-EDF70>/pds` builds it from there instead. Check the state with `--check`. Details: [`data/srac/README.md`](data/srac/README.md).
+
+4. Build and Install MCMR
 
 ```bash
 pip install .
 ```
 
+The SRAC library is installed with the package. If step 3 was skipped, the build stops and says so; to build MCMR without it, use `pip install . -C cmake.define.MCMR_INSTALL_SRAC=OFF`.
+
 ## Testing the Installation
-You can quickly verify that the library is installed properly by running the following command in your terminal:
+Check that the package imports. Run this outside the repository folder, so that Python imports the installed package rather than the `mcmr/` source folder:
 
 ```bash
-python3 -c "import mcmr; print(mcmr.__all__)"
+cd ~ && python3 -c "import mcmr; print(mcmr.__all__)"
 ```
 
 Expected Output:
@@ -69,3 +81,11 @@ Expected Output:
 ```plaintext
 ['Tally', 'Simulation', 'SimulationMG', 'ResultsPlotter', 'World', 'Geometry', 'GroupMaterial', 'GroupIsotope', 'MaterialLibrary', 'SracLibrary', 'load_all_materials', 'load_cross_section']
 ```
+
+Check the SRAC library, from the repository folder:
+
+```bash
+python3 tools/srac/setup_srac_library.py --check
+```
+
+Expected: `raw/ : present`, `content matches srac_library.lock`, `mcmr/ : 3149/3149 files`.

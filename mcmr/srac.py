@@ -39,7 +39,9 @@ def _default_directory():
         if os.path.isfile(os.path.join(path, "index.json")):
             return path
     raise FileNotFoundError(
-        "SRAC library not found. Pass SracLibrary(path), or set the environment variable "
+        "SRAC library not found (it is not stored in git). Install it from the repository root with\n"
+        "    python3 tools/srac/setup_srac_library.py\n"
+        "then reinstall mcmr (pip install .), or pass SracLibrary(path), or set the environment variable "
         f"{ENV_VAR} to the folder that holds index.json. Looked in: {', '.join(candidates)}"
     )
 
@@ -58,7 +60,7 @@ def _parse_isotope(element):
 
 
 class SracLibrary:
-    """Lazy access to a folder written by tools/srac/build_srac_library.py.
+    """Lazy access to a folder written by an older tools/srac/build_srac_library.py (per-temperature layout).
 
     path : folder holding index.json. Default: $MCMR_SRAC_DIR if set, else the
            copy installed with mcmr, else data/srac/library of a source checkout.
@@ -76,6 +78,13 @@ class SracLibrary:
             raise FileNotFoundError(f"{self.path} is not a SRAC library folder (no index.json)")
         with open(index_file, encoding="utf-8") as fh:
             self._index = json.load(fh)
+        if "n_groups" not in self._index and "mcmr" in self._index:
+            raise RuntimeError(
+                f"{self.path} holds the new SRAC library layout (mcmr/<isotope>/T<temperature>K.xml, "
+                "installed by tools/srac/setup_srac_library.py). This version of SracLibrary still reads "
+                "the previous per-temperature layout and has not been updated yet; use "
+                "mcmr.MaterialLibrary.load('<library>/mcmr/<isotope>/T<temperature>K.xml') meanwhile."
+            )
         self.n_groups = int(self._index["n_groups"])
         self.group_energy_bounds_eV = list(self._index["group_energy_bounds_eV"])
         self._temps = {float(t): t for t in self._index["files"]}
@@ -133,7 +142,7 @@ class SracLibrary:
         if abs(best - float(T)) > _T_TOLERANCE:
             raise ValueError(
                 f"no SRAC data at T = {float(T):g} K (available: {', '.join(f'{t:g}' for t in self.temperatures)}); "
-                "build it with tools/srac/build_srac_library.py --temps ..."
+                "only tabulated temperatures are available"
             )
         return self._temps[best]
 
