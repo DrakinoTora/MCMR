@@ -1,92 +1,92 @@
-# Pustaka tampang lintang SRAC untuk MCMR
+# SRAC cross-section library for MCMR
 
-Seluruh pustaka publik SRAC 2006 (`SRACLIB-EDF70`, ENDF/B-VII.0): data tetap yang dibaca SRAC pada
-setiap run, diekstrak untuk MCMR (mode multigrup, 107 grup). Tidak ada data hasil run SRAC di sini.
+The complete SRAC 2006 public library (`SRACLIB-EDF70`, ENDF/B-VII.0): the fixed data that SRAC reads
+on every run, extracted for MCMR (multi-group mode, 107 groups). No results of SRAC runs are included.
 
-**Data ini tidak disimpan di git** (sekitar 220 MB). Setiap komputer memasangnya sekali dengan satu
-perintah, sebelum `pip install .`.
+**This data is not stored in git** (about 220 MB). Each computer installs it once with a single
+command, before `pip install .`.
 
-## Memasang data (setelah clone)
+## Installing the data (after cloning)
 
 ```bash
 git clone https://github.com/DrakinoTora/MCMR.git
 cd MCMR
-python3 tools/srac/setup_srac_library.py      # unduh 66 MB + bangun file MCMR (~15 detik)
-pip install .                                 # paket MCMR, ikut membawa pustaka
+python3 tools/srac/setup_srac_library.py      # download 66 MB + build the MCMR files (~15 s)
+pip install .                                 # MCMR package, installed together with the library
 ```
 
-Yang dilakukan `setup_srac_library.py`:
+What `setup_srac_library.py` does:
 
-1. mengunduh `srac_raw.zip` (66 MB) dari tautan yang tercatat di `data/srac/srac_library.lock`;
-2. mencocokkan sha256 file dan sidik isi setiap member SRAC dengan lock -- jadi semua komputer
-   memakai pustaka yang persis sama;
-3. menyimpan arsip ke `data/srac/library/raw/`, lalu membangun `data/srac/library/mcmr/` darinya.
+1. downloads `srac_raw.zip` (66 MB) from the link recorded in `data/srac/srac_library.lock`;
+2. checks the file's sha256 and the content fingerprint of every SRAC member against the lock, so
+   every computer uses exactly the same library;
+3. stores the archives in `data/srac/library/raw/`, then builds `data/srac/library/mcmr/` from them.
 
-Hanya butuh Python 3 dan numpy (MCMR belum perlu terpasang).
+Only Python 3 and numpy are needed (MCMR does not have to be installed yet).
 
-Cara lain:
+Other ways:
 
-| Situasi | Perintah |
+| Situation | Command |
 |---|---|
-| Unduhan otomatis gagal (jaringan, halaman peringatan Google Drive) | unduh `srac_raw.zip` lewat browser dari tautan di lock, lalu `python3 tools/srac/setup_srac_library.py --raw-zip ~/Downloads/srac_raw.zip` |
-| SRAC terpasang di komputer ini | `python3 tools/srac/setup_srac_library.py --pds ~/SRACW/SRACLIB-EDF70/pds` (lokasi standar dan env `SRACLIB_PDS` dideteksi otomatis) |
-| Cek keadaan pustaka | `python3 tools/srac/setup_srac_library.py --check` |
-| Pasang ulang | `python3 tools/srac/setup_srac_library.py --force` |
+| Automatic download fails (network, Google Drive warning page) | download `srac_raw.zip` in a browser from the link in the lock, then `python3 tools/srac/setup_srac_library.py --raw-zip ~/Downloads/srac_raw.zip` |
+| SRAC is installed on this computer | `python3 tools/srac/setup_srac_library.py --pds ~/SRACW/SRACLIB-EDF70/pds` (standard locations and the env variable `SRACLIB_PDS` are detected automatically) |
+| Check the state of the library | `python3 tools/srac/setup_srac_library.py --check` |
+| Reinstall | `python3 tools/srac/setup_srac_library.py --force` |
 
-Jika `pip install .` dijalankan sebelum data dipasang, build berhenti dengan pesan yang menyuruh
-menjalankan setup. MCMR tanpa pustaka SRAC: `pip install . -C cmake.define.MCMR_INSTALL_SRAC=OFF`.
+If `pip install .` runs before the data is installed, the build stops with a message telling you to
+run the setup. MCMR without the SRAC library: `pip install . -C cmake.define.MCMR_INSTALL_SRAC=OFF`.
 
-## Isi folder (setelah setup)
+## Folder contents (after setup)
 
 ```
 data/srac/
 ├── README.md                  (git)
-├── srac_library.lock          (git)  sidik isi pustaka + tautan unduhan + sha256 arsip
-└── library/                   (diabaikan git)
-    ├── index.json             daftar nuklida, ID SRAC, suhu tabulasi, file, data lain yang tersedia
-    ├── mcmr/<nuklida>/T<suhu>K.xml   format MaterialLibrary MCMR, 107 grup, barn   (156 MB)
-    └── raw/pfast.npz, pthml.npz, pmcrs.npz   ketiga PDS SRAC, lossless          (63 MB)
+├── srac_library.lock          (git)  content fingerprint + download link + sha256 of the archive
+└── library/                   (ignored by git)
+    ├── index.json             nuclides, SRAC ids, tabulated temperatures, files, other data available
+    ├── mcmr/<nuclide>/T<temperature>K.xml   MCMR MaterialLibrary format, 107 groups, barn   (156 MB)
+    └── raw/pfast.npz, pthml.npz, pmcrs.npz   the three SRAC PDS files, lossless          (63 MB)
 ```
 
-`pip install .` memasang `index.json` dan `mcmr/` ke dalam paket; `raw/` tetap di repo.
+`pip install .` installs `index.json` and `mcmr/` into the package; `raw/` stays in the repository.
 
-### `mcmr/`: data untuk MCMR
+### `mcmr/`: data for MCMR
 
-434 entri (atom bebas, keadaan terikat, metastabil), 3.149 file: satu file per suhu yang ditabulasi
-SRAC untuk nuklida itu (tanpa interpolasi). Tiap file adalah pustaka MCMR biasa:
+434 entries (free atoms, bound states, metastable states), 3,149 files: one file per temperature that
+SRAC tabulates for that nuclide (no interpolation). Each file is an ordinary MCMR library:
 
 ```python
 lib = mcmr.MaterialLibrary.load("data/srac/library/mcmr/U235/T0600.00K.xml")
 ```
 
-| Grid suhu PTHERMAL | Entri |
+| PTHERMAL temperature grid | Entries |
 |---|---|
-| 293,15; 400; 500; 600; 700; 800; 1000; 1200; 1600; 2100 K | 280 |
-| 293,15 K saja (sebagian besar produk fisi) | 128 |
-| grid lain (keadaan terikat, mis. H dalam H2O: 293,6-800 K) | 26 |
+| 293.15; 400; 500; 600; 700; 800; 1000; 1200; 1600; 2100 K | 280 |
+| 293.15 K only (mostly fission products) | 128 |
+| other grids (bound states, e.g. H in H2O: 293.6-800 K) | 26 |
 
-Nama: `U235`, `Pu239`, ...; unsur alami dengan simbol (`Zr`, `Fe`); D = `H2`, T = `H3`. Varian di nama
-folder: `H1_H2O`, `H1_polyethylene`, `H1_benzene`, `H1_ZrH`, `H2_D2O`, `Be9_Be-metal`, `Be9_BeO`,
-`C12_graphite`, `O16_BeO`, `O16_UO2`, `U238_UO2`, `Zr90_ZrH` ... `Zr96_ZrH`, metastabil `Am242_m`,
-`Am244_m`, `Pm148_m`, `Te127_m`, `Te129_m`, `Ag110_m`, `Co58_m`.
+Names: `U235`, `Pu239`, ...; natural elements by symbol (`Zr`, `Fe`); D = `H2`, T = `H3`. Variants in
+the folder name: `H1_H2O`, `H1_polyethylene`, `H1_benzene`, `H1_ZrH`, `H2_D2O`, `Be9_Be-metal`,
+`Be9_BeO`, `C12_graphite`, `O16_BeO`, `O16_UO2`, `U238_UO2`, `Zr90_ZrH` ... `Zr96_ZrH`, metastable
+`Am242_m`, `Am244_m`, `Pm148_m`, `Te127_m`, `Te129_m`, `Ag110_m`, `Co58_m`.
 
-Isi tiap isotop (107 grup = PFAST 1-62 + PTHERMAL 4-48, batas 1,8554 eV; grup 0 = energi tertinggi):
-- pengenceran tak hingga: **f-table self-shielding tidak diterapkan**;
-- `sigma_t` = total; `sigma_s` = total - tangkapan - fisi (absorpsi implisit MCMR = tangkapan);
-- `chi_scatter` = P0 elastik + inelastik + (n,2n)/2 (baris = grup sebelum hamburan; (n,2n) sebagai
-  hamburan 1-ke-1 karena MCMR tanpa multiplisitas); grup termal memakai matriks P0 PTHERMAL;
-- `nu`, `chi_fission`: PFAST di grup cepat, PTHERMAL (member Z) di grup termal.
+Content of each isotope (107 groups = PFAST 1-62 + PTHERMAL 4-48, boundary 1.8554 eV; group 0 = highest energy):
+- infinite dilution: **self-shielding factor tables are not applied**;
+- `sigma_t` = total; `sigma_s` = total - capture - fission (MCMR's implicit absorption = capture);
+- `chi_scatter` = elastic P0 + inelastic + (n,2n)/2 (rows = group before the scatter; (n,2n) as a
+  1-to-1 scatter because MCMR has no multiplicity); thermal groups use the PTHERMAL P0 matrix;
+- `nu`, `chi_fission`: PFAST in the fast groups, PTHERMAL (member Z) in the thermal groups.
 
-Tidak dibuat file MCMR (tetap ada di `raw/`): C dalam benzena (SRAC tidak punya matriks termalnya),
-dan dua produk fisi semu rantai burnup (XZ50, XZ99).
+No MCMR file is made for (still present in `raw/`): carbon in benzene (SRAC has no thermal matrix for
+it), and the two pseudo fission products of the burnup chains (XZ50, XZ99).
 
-> `mcmr.SracLibrary` masih membaca tata letak lama (per suhu) dan belum diperbarui untuk tata letak
-> ini; sementara itu, baca file `mcmr/` dengan `MaterialLibrary.load` seperti di atas.
+> `mcmr.SracLibrary` still reads the previous (per-temperature) layout and has not been updated for
+> this one yet; meanwhile, read the files in `mcmr/` with `MaterialLibrary.load` as shown above.
 
-### `raw/`: seluruh data SRAC
+### `raw/`: all SRAC data
 
-Semua 3.185 member ketiga PDS, kata demi kata (identik byte-per-byte dengan file asli). Dibaca dengan
-`tools/srac/srac_pds.py`, tanpa instalasi SRAC:
+All 3,185 members of the three PDS files, word for word (byte-identical to the original files). Read
+them with `tools/srac/srac_pds.py`, without an SRAC installation:
 
 ```python
 import sys; sys.path.insert(0, "tools/srac")
@@ -94,51 +94,53 @@ from srac_pds import PDS, fast_ftable, thermal_xs, mcross_nuclide
 pf = PDS("data/srac/library/raw/pfast.npz")
 ```
 
-| Data | Fungsi | Jumlah |
+| Data | Function | Count |
 |---|---|---|
-| Tampang lintang cepat 74 grup, matriks inelastik/(n,2n)/P0/P1 | `fast_xs` | 418 |
-| f-table Bondarenko cepat (sigma0 x suhu x grup) | `fast_ftable` | 414 |
-| Matriks elastik P2-P5 cepat | `fast_legendre` | 8 |
-| Data neutron tunda (6 kelompok) | `delayed` | 25 |
-| Parameter resonansi teresolusi (U-238, Th-232, Pu-238, Pu-240) | `resonance` | 4 |
-| Data termal 48 grup per suhu: P0 (K), P1-P5 | `thermal_xs(pt, id, "K"/"P"/...)` | 437 / 434 |
-| nu termal; f-table termal tangkapan/fisi | `thermal_nu`, `thermal_ftable` | 58; 91 / 31 |
-| Tampang lintang titik-demi-titik PMCROSS (1e-5-1004 eV, 293 K) | `mcross_nuclide` | 93 |
-| Struktur grup, spektrum bobot, sumber fisi semu | `fastlib`, `thermal_lib`, `fissyild` | - |
+| Fast cross sections, 74 groups; inelastic/(n,2n)/P0/P1 matrices | `fast_xs` | 418 |
+| Fast Bondarenko self-shielding factors (sigma0 x temperature x group) | `fast_ftable` | 414 |
+| Fast elastic P2-P5 matrices | `fast_legendre` | 8 |
+| Delayed-neutron data (6 families) | `delayed` | 25 |
+| Resolved resonance parameters (U-238, Th-232, Pu-238, Pu-240) | `resonance` | 4 |
+| Thermal data, 48 groups per temperature: P0 (K), P1-P5 | `thermal_xs(pt, id, "K"/"P"/...)` | 437 / 434 |
+| Thermal nu; thermal capture/fission self-shielding factors | `thermal_nu`, `thermal_ftable` | 58; 91 / 31 |
+| PMCROSS point-wise cross sections (1e-5-1004 eV, 293 K) | `mcross_nuclide` | 93 |
+| Group structures, weighting spectra, pseudo fission source | `fastlib`, `thermal_lib`, `fissyild` | - |
 
-Member R (parameter resonansi) berisi 8 kata, manual menyebut 6; dua kata yang tidak terdokumentasi
-disimpan sebagai `unknown`.
+The R member (resonance parameters) holds 8 words where the manual lists 6; the two undocumented
+words are kept as `unknown`.
 
-## Verifikasi
+## Verification
 
-- Arsip `raw/` identik byte-per-byte dengan file PDS asli; semua file MCMR dibangun dari arsip itu,
-  dan hasilnya identik di setiap komputer (dicek lewat `srac_library.lock`).
-- Semua 3.149 file lolos validasi `mcmr.MaterialLibrary.load`.
-- Terhadap keluaran SRAC (pin cell UO2): Sigma_t dan Sigma_a air (600 K) dan Zr di grup termal cocok
-  hingga ~1e-7; transfer hamburan dari grup cepat ke termal cocok hingga 0,1-1%.
-- Neraca baris matriks vs `sigma_s`: median 5e-6; beberapa nuklida (As74 2%, beberapa metastabil) memang
-  tidak konsisten di data SRAC; laju reaksinya tetap persis karena `sigma_s` diambil dari total.
+- The `raw/` archives are byte-identical to the original PDS files; all MCMR files are built from
+  them, and the result is identical on every computer (checked through `srac_library.lock`).
+- All 3,149 files pass the validation of `mcmr.MaterialLibrary.load`.
+- Against SRAC output (UO2 pin cell): Sigma_t and Sigma_a of water (600 K) and Zr in the thermal groups
+  agree to ~1e-7; scattering transfer from fast to thermal groups agrees to 0.1-1%.
+- Row balance of the transfer matrix vs `sigma_s`: median 5e-6; a few nuclides (As74 2%, some metastable
+  states) are inconsistent in the SRAC data itself; their reaction rates stay exact because `sigma_s`
+  is taken from the total.
 
-**Penting:** tanpa self-shielding resonansi, k-inf pin cell UO2 dengan pustaka ini sekitar 0,95, sedangkan
-SRAC PIJ 1,42. Selisihnya hampir seluruhnya dari resonansi bahan bakar (tangkapan U-238 pada 6,67 eV
-sekitar 20x nilai SRAC yang sudah di-self-shield). Data untuk menghitung self-shielding (f-table,
-PMCROSS) tersedia di `raw/`.
+**Important:** without resonance self-shielding, k-inf of the UO2 pin cell with this library is about 0.95,
+while SRAC PIJ gives 1.42. Almost all of the difference comes from the fuel resonances (U-238 capture at
+6.67 eV is about 20x SRAC's self-shielded value). The data needed to compute self-shielding (f-tables,
+PMCROSS) is available in `raw/`.
 
-## Untuk pengelola: memperbarui arsip atau tautan
+## For maintainers: updating the archive or the link
 
-Di komputer yang sudah memasang pustaka:
+On a computer that already has the library installed:
 
 ```bash
-python3 tools/srac/setup_srac_library.py --pack          # -> srac_raw.zip (diabaikan git)
-# unggah srac_raw.zip ke Google Drive; bagikan FILE-nya: "Siapa saja yang memiliki link" -> Pelihat
+python3 tools/srac/setup_srac_library.py --pack          # -> srac_raw.zip (ignored by git)
+# upload srac_raw.zip to Google Drive; share the FILE: "Anyone with the link" -> Viewer
 python3 tools/srac/setup_srac_library.py --write-lock \
         --url "https://drive.google.com/file/d/<ID>/view?usp=sharing" --zip srac_raw.zip
-git add data/srac/srac_library.lock && git commit -m "Perbarui tautan pustaka SRAC" && git push
+git add data/srac/srac_library.lock && git commit -m "Update SRAC library link" && git push
 ```
 
-Gunakan tautan **file**, bukan tautan folder: folder Google Drive tidak bisa diunduh oleh skrip.
-Arsip dari komputer mana pun diterima selama isinya sama (sidik isi tidak bergantung pada file zip).
-Membangun ulang dari instalasi SRAC: `python3 tools/srac/extract_srac_public.py --pds <SRACLIB-EDF70>/pds --out data/srac/library`.
+Use a **file** link, not a folder link: a Google Drive folder cannot be downloaded by a script. An
+archive made on any computer is accepted as long as its content is the same (the content fingerprint
+does not depend on the zip file). Rebuilding from an SRAC installation:
+`python3 tools/srac/extract_srac_public.py --pds <SRACLIB-EDF70>/pds --out data/srac/library`.
 
-Lisensi: SRAC dan pustakanya didistribusikan JAEA dengan ketentuan sendiri, sedangkan repo MCMR publik;
-periksa ketentuan itu sebelum membagikan `srac_raw.zip` secara publik.
+Licence: SRAC and its library are distributed by JAEA under their own terms, while the MCMR repository
+is public; check those terms before sharing `srac_raw.zip` publicly.
