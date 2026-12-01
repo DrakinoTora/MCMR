@@ -94,11 +94,17 @@ def matches_lock(fps, quiet=False):
     return not bad
 
 
+FORMAT_VERSION = 2   # must match extract_srac_public.py and mcmr/srac.py
+
+
 def mcmr_state():
     idx = os.path.join(LIB, "index.json")
     if not os.path.exists(idx):
         return False, "not built"
-    files = [f for v in json.load(open(idx)).get("nuclides", {}).values() for f in v.get("files", {}).values()]
+    index = json.load(open(idx))
+    if index.get("format_version", 0) < FORMAT_VERSION:
+        return False, f"older layout (format {index.get('format_version', 0)}), needs rebuilding"
+    files = [f for v in index.get("nuclides", {}).values() for f in v.get("files", {}).values()]
     missing = sum(not os.path.exists(os.path.join(LIB, f)) for f in files)
     return missing == 0 and bool(files), f"{len(files) - missing}/{len(files)} files"
 

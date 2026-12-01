@@ -92,7 +92,7 @@ def build_isotope(pf, pt, zzmc, it):
                 negative_entries=int((S < 0).sum()))
     if (S < 0).any():
         raise ValueError(f"{zzmc}: negative transfer entries in tabulated data")
-    return dict(sigma_t=tot, sigma_s=sig_s, sigma_f=fis, nu=nu,
+    return dict(sigma_t=tot, sigma_s=sig_s, sigma_f=fis, nu=nu, capture=cap,
                 chi_fission=chi if c["IFISS"] and chi.sum() > 0 else None,
                 chi_scatter=S, info=info)
 
@@ -109,6 +109,9 @@ def write_xml(path, name, d):
          f'  <isotope name="{name}">']
     for key in ("sigma_t", "sigma_s", "sigma_f", "nu"):
         L.append(f"    <{key}>{','.join(_fmt(x) for x in d[key])}</{key}>")
+    # <capture> is not part of the MCMR schema (MaterialLibrary.load ignores it); mcmr.SracLibrary
+    # needs the exact capture to interpolate in temperature the way SRAC does.
+    L.append(f"    <capture>{','.join(_fmt(x) for x in d['capture'])}</capture>")
     if d["chi_fission"] is not None:
         L.append(f"    <chi_fission>{','.join(_fmt(x) for x in d['chi_fission'])}</chi_fission>")
     L.append("    <chi_scatter>")

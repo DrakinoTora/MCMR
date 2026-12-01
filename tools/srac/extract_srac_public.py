@@ -74,6 +74,7 @@ def build_mcmr(out):
 
     pm_ids = {m[1:4] for m in pm.members() if m[0] == "C" and m.endswith("0000")}
     idx = dict(
+        format_version=2,
         source="SRAC 2006 public library SRACLIB-EDF70 (ENDF/B-VII.0): PFAST, PTHERMAL, PMCROSS",
         raw_members=counts,
         mcmr=dict(n_groups=NG, group_energy_bounds_eV=[float(x) for x in bounds],

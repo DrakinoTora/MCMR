@@ -80,8 +80,18 @@ Content of each isotope (107 groups = PFAST 1-62 + PTHERMAL 4-48, boundary 1.855
 No MCMR file is made for (still present in `raw/`): carbon in benzene (SRAC has no thermal matrix for
 it), and the two pseudo fission products of the burnup chains (XZ50, XZ99).
 
-> `mcmr.SracLibrary` still reads the previous (per-temperature) layout and has not been updated for
-> this one yet; meanwhile, read the files in `mcmr/` with `MaterialLibrary.load` as shown above.
+Normally these files are used through `mcmr.SracLibrary`, which picks the isotope, variant and
+temperature each mixture asks for and handles temperatures between and beyond the tabulated ones the
+way SRAC's PIJ does (see the main README, section "The SRAC library"):
+
+```python
+lib = mcmr.SracLibrary()
+world.add_mixture("water", {"H1": 4.4148e-2, "O16": 2.2074e-2}, T=600, bound={"H1": "H2O"})
+world.run(N=5000, mode="group", group_materials=lib, n_gen=60)
+```
+
+Each file also holds a `<capture>` element (not part of the MCMR schema; `MaterialLibrary.load`
+ignores it), which `SracLibrary` needs to interpolate in temperature exactly as SRAC does.
 
 ### `raw/`: all SRAC data
 
@@ -114,6 +124,9 @@ words are kept as `unknown`.
 - The `raw/` archives are byte-identical to the original PDS files; all MCMR files are built from
   them, and the result is identical on every computer (checked through `srac_library.lock`).
 - All 3,149 files pass the validation of `mcmr.MaterialLibrary.load`.
+- Temperature interpolation (`SracLibrary`) against SRAC's own output for the UO2 pin cell (fuel 900 K,
+  interpolated from 700/800/1000 K; cladding and water 600 K): thermal scattering matrices and cross
+  sections agree to about 1e-6 (float32 precision).
 - Against SRAC output (UO2 pin cell): Sigma_t and Sigma_a of water (600 K) and Zr in the thermal groups
   agree to ~1e-7; scattering transfer from fast to thermal groups agrees to 0.1-1%.
 - Row balance of the transfer matrix vs `sigma_s`: median 5e-6; a few nuclides (As74 2%, some metastable
