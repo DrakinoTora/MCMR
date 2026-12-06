@@ -77,6 +77,15 @@ struct Tally {
     std::vector<double> k_used;
     std::vector<double> k_estimate;
 
+    // Group mode only: (n,2n) over the whole run (every generation, every cell).
+    //   n2n_events : number of (n,2n) reactions sampled (= number of secondary
+    //                neutrons pushed into the secondary bank)
+    //   n2n_rate   : track-length estimate of the same number, sum of
+    //                (segment length * Sigma_n2n); agrees with n2n_events within
+    //                statistics and is far less noisy
+    long long n2n_events = 0;
+    double n2n_rate = 0.0;
+
     // ------------------------------------------------------------------ //
     // Region-based tally grids: a resolution grid laid independently over the
     // WHOLE WORLD (not tied to material_matrix's grid at all). Fission and
@@ -126,7 +135,7 @@ struct Tally {
     //                        mode, which has no fission model)
     //   absorp_rate_tally  : Sigma_a = pure capture, i.e. what the engine itself
     //                        treats as non-fission absorption -- group mode:
-    //                        Sigma_t - Sigma_s - Sigma_f; continuous mode:
+    //                        Sigma_t - Sigma_s - Sigma_f - Sigma_n2n; continuous mode:
     //                        Sigma_t(E) - Sigma_s(E)  (clamped at >= 0)
     // A segment never spans two materials (the engine stops a neutron at every
     // material cell / circle boundary), so Sigma is constant along a segment; when

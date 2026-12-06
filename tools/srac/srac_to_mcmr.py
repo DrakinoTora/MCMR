@@ -7,10 +7,15 @@ i.e. the SRAC input "62 45" (cutoff 1.8554 eV). PFAST groups 60-74 and PTHERMAL 
 the same boundaries, so a fast down-scatter column g' <= 74 is the same group in both structures.
 
 Per isotope (infinite dilution; self-shielding factors are NOT applied):
-  sigma_t      total (PFAST member "TR" is the total: c + f + elastic + inelastic + n2n/2)
-  sigma_s      sigma_t - capture - fission  -> MCMR's implicit absorption equals capture exactly
-  chi_scatter  P0 transfer [group before, group after] = elastic P0 + inelastic + (n,2n)/2
-               ((n,2n) is kept as a 1-to-1 transfer: MCMR has no scattering multiplicity)
+  sigma_t      total (PFAST member "TR" is the total: c + f + elastic + inelastic + sigma_n2n)
+  sigma_n2n    (n,2n) reaction cross section = row sum of the PFAST (n,2n) matrix / 2
+               (SRAC stores that matrix as neutron PRODUCTION, i.e. 2 x the reaction)
+  sigma_s      sigma_t - capture - fission - sigma_n2n = elastic + inelastic
+               -> MCMR's implicit absorption equals capture exactly
+  chi_scatter  P0 transfer [group before, group after] = elastic P0 + inelastic
+  chi_n2n      the PFAST (n,2n) matrix [group before, group after]; MCMR normalizes each row and
+               draws the group of EACH of the two outgoing neutrons from it independently
+               (absent when the nuclide has no (n,2n) data)
   nu, chi_fission  fast: PFAST nu/chi; thermal: PTHERMAL nu (Z member); chi is zero below 1.86 eV
 """
 import numpy as np
@@ -73,7 +78,12 @@ def build_isotope(pf, pt, zzmc, it):
     cap[gf] = f.get("capture", np.zeros(74))[:NGF]
     if c["IFISS"]:
         fis[gf], nu[gf], chi[gf] = f["fission"][:NGF], f["nu"][:NGF], f["chi"][:NGF]
-    S[:NGF] = f["elastic_P0"][:NGF] + f["inelastic"][:NGF] + 0.5 * f["n2n"][:NGF]
+    S[:NGF] = f["elastic_P0"][:NGF] + f["inelastic"][:NGF]
+    N2 = np.zeros((NG, NG))
+    N2[:NGF] = f["n2n"][:NGF]                     # production matrix (2 neutrons per reaction)
+    if (N2 < 0).any():
+        raise ValueError(f"{zzmc}: negative (n,2n) transfer entries in tabulated data")
+    n2n = 0.5 * N2.sum(axis=1)                    # reaction cross section, zero in thermal groups
     gt, tj = slice(NGF, NG), slice(JT0, 48)
     tot[gt], cap[gt], fis[gt] = th["total"][it][tj], th["capture"][it][tj], th["fission"][it][tj]
     tnu = thermal_nu(pt, zzmc)
@@ -83,7 +93,7 @@ def build_isotope(pf, pt, zzmc, it):
     S[NGF:, NGF:] = Sm[JT0:, JT0:]
     S[NGF:, NGF - JT0:NGF] = Sm[JT0:, :JT0]          # up-scatter into thermal groups 1-3 = groups 60-62
     cap = np.clip(cap, 0.0, None)
-    sig_s = np.clip(tot - cap - fis, 0.0, None)
+    sig_s = np.clip(tot - cap - fis - n2n, 0.0, None)
     rs = S.sum(axis=1)
     m = tot > 0
     for g in np.where((sig_s > 0) & (rs <= 0))[0]:
@@ -92,9 +102,11 @@ def build_isotope(pf, pt, zzmc, it):
                 negative_entries=int((S < 0).sum()))
     if (S < 0).any():
         raise ValueError(f"{zzmc}: negative transfer entries in tabulated data")
+    has_n2n = bool((n2n > 0).any())
     return dict(sigma_t=tot, sigma_s=sig_s, sigma_f=fis, nu=nu, capture=cap,
                 chi_fission=chi if c["IFISS"] and chi.sum() > 0 else None,
-                chi_scatter=S, info=info)
+                chi_scatter=S, sigma_n2n=n2n if has_n2n else None, chi_n2n=N2 if has_n2n else None,
+                info=info)
 
 
 def _fmt(v):
@@ -117,6 +129,11 @@ def write_xml(path, name, d):
     L.append("    <chi_scatter>")
     L.extend(f"      <row>{','.join(_fmt(x) for x in row)}</row>" for row in d["chi_scatter"])
     L.append("    </chi_scatter>")
+    if d.get("sigma_n2n") is not None:
+        L.append(f"    <sigma_n2n>{','.join(_fmt(x) for x in d['sigma_n2n'])}</sigma_n2n>")
+        L.append("    <chi_n2n>")
+        L.extend(f"      <row>{','.join(_fmt(x) for x in row)}</row>" for row in d["chi_n2n"])
+        L.append("    </chi_n2n>")
     L.append("  </isotope>")
     L.append("</mcmr_group_materials>")
     with open(path, "w") as fh:

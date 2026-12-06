@@ -17,6 +17,8 @@ void export_to_xml(const Tally& tally, const std::string& filename) {
     f << "    </leakage>\n";
     f << "    <seed>" << tally.seed << "</seed>\n";
     f << "    <n_histories>" << tally.n_histories << "</n_histories>\n";
+    f << "    <n2n_events>" << tally.n2n_events << "</n2n_events>\n";
+    f << "    <n2n_rate>" << tally.n2n_rate << "</n2n_rate>\n";
     f << "    <std_error>" << (tally.se_enabled ? "true" : "false") << "</std_error>\n";
     f << "    <time_taken_seconds>" << tally.time_taken << "</time_taken_seconds>\n";
     f << "  </summary>\n";

@@ -528,6 +528,7 @@ class World:
             raise ValueError(f"group_materials is missing data for: {', '.join(sorted(missing))}")
 
         sigma_t, sigma_s, sigma_f, nu, chi_fission, chi_scatter = {}, {}, {}, {}, {}, {}
+        sigma_n2n, chi_n2n = {}, {}
         for name in used_names:
             gm = group_materials[name]
             sigma_t[name] = gm.sigma_t
@@ -538,6 +539,10 @@ class World:
                 chi_fission[name] = gm.chi_fission
             if gm.chi_scatter is not None:  # absent = scatter lands uniformly in groups 0..g
                 chi_scatter[name] = gm.chi_scatter
+            if gm.sigma_n2n is not None:    # absent = no (n,2n)
+                sigma_n2n[name] = gm.sigma_n2n
+            if gm.chi_n2n is not None:
+                chi_n2n[name] = gm.chi_n2n
 
         # Mixtures: each component becomes MACROSCOPIC data, N_i * sigma_i (barn *
         # atoms/(barn*cm) = 1/cm); nu and the chi_* weights are not scaled.
@@ -547,7 +552,7 @@ class World:
             components = self.mixtures[mname]
             isotope_data = self._isotope_data(mname, group_materials)
             data = {"names": [], "sigma_t": [], "sigma_s": [], "sigma_f": [], "nu": [],
-                    "chi_fission": [], "chi_scatter": []}
+                    "chi_fission": [], "chi_scatter": [], "sigma_n2n": [], "chi_n2n": []}
             for iso_name, density in components.items():
                 iso = isotope_data[iso_name]
                 data["names"].append(iso_name)
@@ -557,6 +562,9 @@ class World:
                 data["nu"].append(list(iso.nu))
                 data["chi_fission"].append(list(iso.chi_fission) if iso.chi_fission is not None else [])
                 data["chi_scatter"].append([list(r) for r in iso.chi_scatter] if iso.chi_scatter is not None else [])
+                # (n,2n): macroscopic like the other sigmas; the matrix is not scaled
+                data["sigma_n2n"].append([density * v for v in iso.sigma_n2n] if iso.sigma_n2n is not None else [])
+                data["chi_n2n"].append([list(r) for r in iso.chi_n2n] if iso.chi_n2n is not None else [])
             mixtures_data[mname] = data
 
         # Plain names go to C++ as typed (any alias): the constructor resolves them to the
@@ -578,11 +586,12 @@ class World:
             bc_top=self.bc_top, bc_bot=self.bc_bot, bc_left=self.bc_left, bc_right=self.bc_right,
             custom_materials=used_mixtures,
         )
-        sim.set_group_data(group_materials.n_groups, sigma_t, sigma_s, sigma_f, nu, chi_fission, chi_scatter)
+        sim.set_group_data(group_materials.n_groups, sigma_t, sigma_s, sigma_f, nu, chi_fission, chi_scatter,
+                           sigma_n2n, chi_n2n)
         for mname, d in mixtures_data.items():
             sim.add_mixture(name=mname, component_names=d["names"], sigma_t=d["sigma_t"], sigma_s=d["sigma_s"],
                             sigma_f=d["sigma_f"], nu=d["nu"], chi_fission=d["chi_fission"],
-                            chi_scatter=d["chi_scatter"])
+                            chi_scatter=d["chi_scatter"], sigma_n2n=d["sigma_n2n"], chi_n2n=d["chi_n2n"])
         sim.set_std_error(bool(std_error))
         sim.run(n_gen, k, seed)
         return sim

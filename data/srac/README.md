@@ -33,6 +33,10 @@ Other ways:
 | Check the state of the library | `python3 tools/srac/setup_srac_library.py --check` |
 | Reinstall | `python3 tools/srac/setup_srac_library.py --force` |
 
+**Library built by an older version of the scripts** (format 2, without `sigma_n2n`/`chi_n2n`):
+run `python3 tools/srac/setup_srac_library.py` again. It sees the old layout and rebuilds `mcmr/` from
+`raw/` (no download, about 15 s); then `pip install .` again. `SracLibrary` refuses an old layout.
+
 If `pip install .` runs before the data is installed, the build stops with a message telling you to
 run the setup. MCMR without the SRAC library: `pip install . -C cmake.define.MCMR_INSTALL_SRAC=OFF`.
 
@@ -72,9 +76,14 @@ the folder name: `H1_H2O`, `H1_polyethylene`, `H1_benzene`, `H1_ZrH`, `H2_D2O`, 
 
 Content of each isotope (107 groups = PFAST 1-62 + PTHERMAL 4-48, boundary 1.8554 eV; group 0 = highest energy):
 - infinite dilution: **self-shielding factor tables are not applied**;
-- `sigma_t` = total; `sigma_s` = total - capture - fission (MCMR's implicit absorption = capture);
-- `chi_scatter` = elastic P0 + inelastic + (n,2n)/2 (rows = group before the scatter; (n,2n) as a
-  1-to-1 scatter because MCMR has no multiplicity); thermal groups use the PTHERMAL P0 matrix;
+- `sigma_t` = total = capture + fission + elastic + inelastic + (n,2n);
+- `sigma_s` = elastic + inelastic = total - capture - fission - `sigma_n2n` (MCMR's implicit absorption = capture);
+- `chi_scatter` = elastic P0 + inelastic (rows = group before the scatter); thermal groups use the
+  PTHERMAL P0 matrix;
+- `sigma_n2n` = (n,2n) reaction cross section = row sum of SRAC's (n,2n) matrix / 2 (SRAC stores
+  neutron production, 2 per reaction); `chi_n2n` = that matrix (rows = group before the reaction).
+  Only for the 330 entries that have (n,2n) data, fast groups only. MCMR transports both outgoing
+  neutrons (secondary bank);
 - `nu`, `chi_fission`: PFAST in the fast groups, PTHERMAL (member Z) in the thermal groups.
 
 No MCMR file is made for (still present in `raw/`): carbon in benzene (SRAC has no thermal matrix for

@@ -96,8 +96,19 @@ class GroupMaterial:
     Left out (None or []), a scatter out of group g lands uniformly in groups
     0..g.
 
-    Absorption is implicit: sigma_a[g] = sigma_t[g] - sigma_s[g] - sigma_f[g],
-    for every group it must be >= 0 (sigma_s + sigma_f can't exceed sigma_t).
+    sigma_n2n / chi_n2n describe the (n,2n) reaction, a reaction of its own
+    (NOT part of sigma_s): one neutron in, two out. sigma_n2n[g] is the
+    reaction cross section (counted once per reaction, not per neutron).
+    chi_n2n has the same layout as chi_scatter (row = group before, column =
+    group after, every row normalized on its own); the group of EACH of the
+    two outgoing neutrons is drawn from row g independently, so a production
+    matrix (2 x the reaction) and a normalized one mean the same thing. Both
+    are optional; left out, sigma_n2n is zero (no (n,2n)). chi_n2n is required
+    as soon as some sigma_n2n[g] > 0, and its row g must then have a positive
+    sum.
+
+    Absorption is implicit: sigma_a[g] = sigma_t[g] - sigma_s[g] - sigma_f[g] - sigma_n2n[g],
+    for every group it must be >= 0 (sigma_s + sigma_f + sigma_n2n can't exceed sigma_t).
     """
 
     @staticmethod
@@ -105,7 +116,8 @@ class GroupMaterial:
         # hook: GroupIsotope overrides this with the isotope naming rules
         return canonical_material_name(name)
 
-    def __init__(self, name, sigma_t, sigma_s, sigma_f=None, nu=None, chi_fission=None, chi_scatter=None):
+    def __init__(self, name, sigma_t, sigma_s, sigma_f=None, nu=None, chi_fission=None, chi_scatter=None,
+                 sigma_n2n=None, chi_n2n=None):
         name = self._canonical_name(name)  # raises ValueError early if unknown
         sigma_t = list(sigma_t)
         sigma_s = list(sigma_s)
@@ -123,13 +135,24 @@ class GroupMaterial:
         if len(nu) != n_groups:
             raise ValueError(f"{name}: nu must have {n_groups} elements, got {len(nu)}")
 
+        # sigma_n2n: None / [] = no (n,2n). Kept as None (not zeros) so "absent" survives a round trip.
+        if sigma_n2n is not None:
+            sigma_n2n = [float(v) for v in sigma_n2n]
+        if not sigma_n2n:
+            sigma_n2n = None
+        elif len(sigma_n2n) != n_groups:
+            raise ValueError(f"{name}: sigma_n2n must have {n_groups} elements, got {len(sigma_n2n)}")
+        n2n = sigma_n2n if sigma_n2n is not None else [0.0] * n_groups
+
         for g in range(n_groups):
-            if sigma_t[g] < 0 or sigma_s[g] < 0 or sigma_f[g] < 0:
+            if sigma_t[g] < 0 or sigma_s[g] < 0 or sigma_f[g] < 0 or n2n[g] < 0:
                 raise ValueError(f"{name}: sigma values can't be negative (group {g})")
-            if sigma_s[g] + sigma_f[g] > sigma_t[g] + 1e-12:
+            if not math.isfinite(n2n[g]):
+                raise ValueError(f"{name}: sigma_n2n must be finite (group {g}: {n2n[g]})")
+            if sigma_s[g] + sigma_f[g] + n2n[g] > sigma_t[g] * (1 + 1e-9) + 1e-12:
                 raise ValueError(
-                    f"{name}: sigma_s + sigma_f exceeds sigma_t at group {g} "
-                    f"({sigma_s[g]} + {sigma_f[g]} > {sigma_t[g]})"
+                    f"{name}: sigma_s + sigma_f + sigma_n2n exceeds sigma_t at group {g} "
+                    f"({sigma_s[g]} + {sigma_f[g]} + {n2n[g]} > {sigma_t[g]})"
                 )
             if nu[g] < 0:
                 raise ValueError(f"{name}: nu can't be negative (group {g})")
@@ -179,6 +202,29 @@ class GroupMaterial:
                         f"(a neutron scattering out of group {i} would have nowhere to go)"
                     )
 
+        # chi_n2n: same shape rules as chi_scatter; needed only where sigma_n2n > 0
+        if chi_n2n is not None:
+            try:
+                chi_n2n = [[float(v) for v in row] for row in chi_n2n]
+            except TypeError:
+                raise ValueError(f"{name}: chi_n2n must be an n_groups x n_groups matrix (a list of lists)") from None
+        if not chi_n2n:
+            chi_n2n = None
+            if sigma_n2n is not None and any(v > 0 for v in sigma_n2n):
+                raise ValueError(f"{name}: sigma_n2n > 0 needs chi_n2n (where the two outgoing neutrons go)")
+        else:
+            if len(chi_n2n) != n_groups:
+                raise ValueError(f"{name}: chi_n2n must have {n_groups} rows (one per group before the reaction), "
+                                 f"got {len(chi_n2n)}")
+            for i, row in enumerate(chi_n2n):
+                if len(row) != n_groups:
+                    raise ValueError(f"{name}: chi_n2n row {i} must have {n_groups} elements, got {len(row)}")
+                for j, v in enumerate(row):
+                    if not math.isfinite(v) or v < 0:
+                        raise ValueError(f"{name}: chi_n2n must be finite and non-negative (row {i}, column {j}: {v})")
+                if sum(row) <= 0 and n2n[i] > 0:
+                    raise ValueError(f"{name}: chi_n2n row {i} sums to zero, but sigma_n2n[{i}] = {n2n[i]} > 0")
+
         self.name = name
         self.sigma_t = sigma_t
         self.sigma_s = sigma_s
@@ -186,6 +232,8 @@ class GroupMaterial:
         self.nu = nu
         self.chi_fission = chi_fission
         self.chi_scatter = chi_scatter
+        self.sigma_n2n = sigma_n2n
+        self.chi_n2n = chi_n2n
         self.n_groups = n_groups
 
 
@@ -248,15 +296,17 @@ class MaterialLibrary:
                 f"{self.n_groups} groups -- every material and isotope must share the same group structure"
             )
 
-    def add_isotope(self, name, sigma_t, sigma_s, sigma_f=None, nu=None, chi_fission=None, chi_scatter=None):
+    def add_isotope(self, name, sigma_t, sigma_s, sigma_f=None, nu=None, chi_fission=None, chi_scatter=None,
+                    sigma_n2n=None, chi_n2n=None):
         """Add microscopic (barn) group data for one nuclide. See GroupIsotope."""
-        gi = GroupIsotope(name, sigma_t, sigma_s, sigma_f, nu, chi_fission, chi_scatter)
+        gi = GroupIsotope(name, sigma_t, sigma_s, sigma_f, nu, chi_fission, chi_scatter, sigma_n2n, chi_n2n)
         self._check_groups(gi)
         self.isotopes[gi.name] = gi  # keyed by the CANONICAL name
         return self  # chainable
 
-    def add_material(self, name, sigma_t, sigma_s, sigma_f=None, nu=None, chi_fission=None, chi_scatter=None):
-        gm = GroupMaterial(name, sigma_t, sigma_s, sigma_f, nu, chi_fission, chi_scatter)
+    def add_material(self, name, sigma_t, sigma_s, sigma_f=None, nu=None, chi_fission=None, chi_scatter=None,
+                     sigma_n2n=None, chi_n2n=None):
+        gm = GroupMaterial(name, sigma_t, sigma_s, sigma_f, nu, chi_fission, chi_scatter, sigma_n2n, chi_n2n)
         self._check_groups(gm)
         self.materials[gm.name] = gm  # keyed by the CANONICAL name, not necessarily what the caller typed
         return self  # chainable
@@ -294,6 +344,12 @@ class MaterialLibrary:
                     cs_el = ET.SubElement(m_el, "chi_scatter")
                     for row in gm.chi_scatter:
                         ET.SubElement(cs_el, "row").text = ",".join(map(str, row))
+                if gm.sigma_n2n is not None:  # only written when given (files without (n,2n) stay unchanged)
+                    ET.SubElement(m_el, "sigma_n2n").text = ",".join(map(str, gm.sigma_n2n))
+                if gm.chi_n2n is not None:
+                    n2_el = ET.SubElement(m_el, "chi_n2n")
+                    for row in gm.chi_n2n:
+                        ET.SubElement(n2_el, "row").text = ",".join(map(str, row))
 
         tree = ET.ElementTree(root)
         ET.indent(tree, space="  ")
@@ -323,8 +379,15 @@ class MaterialLibrary:
             if cs_el is not None:
                 rows = [[float(v) for v in r.text.split(",") if v] for r in cs_el.findall("row") if r.text]
                 chi_scatter = rows or None
+            n2_el = m_el.find("sigma_n2n")  # optional: files saved before (n,2n) existed have none
+            sigma_n2n = [float(v) for v in n2_el.text.split(",") if v] if n2_el is not None and n2_el.text else None
+            cn_el = m_el.find("chi_n2n")
+            chi_n2n = None
+            if cn_el is not None:
+                rows = [[float(v) for v in r.text.split(",") if v] for r in cn_el.findall("row") if r.text]
+                chi_n2n = rows or None
             add = lib.add_isotope if is_isotope else lib.add_material
             add(name=name, sigma_t=sigma_t, sigma_s=sigma_s, sigma_f=sigma_f, nu=nu,
-                chi_fission=chi_fission, chi_scatter=chi_scatter)
+                chi_fission=chi_fission, chi_scatter=chi_scatter, sigma_n2n=sigma_n2n, chi_n2n=chi_n2n)
 
         return lib

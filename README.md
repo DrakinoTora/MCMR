@@ -225,7 +225,16 @@ print(t.leak_top, t.leak_bottom, t.leak_left, t.leak_right)
 Give each material its group cross sections (macroscopic, 1/cm) in a `MaterialLibrary`. Group 0 is the
 highest energy. `chi_fission` is the fission spectrum; row g of `chi_scatter` gives where a neutron
 scattering out of group g goes (rows are normalised by the engine). Absorption is
-`sigma_t - sigma_s - sigma_f`.
+`sigma_t - sigma_s - sigma_f - sigma_n2n`.
+
+(n,2n) is a reaction of its own, given with `sigma_n2n` (reaction cross section, per group) and
+`chi_n2n` (same layout as `chi_scatter`; each of the two outgoing neutrons draws its group from row g).
+At a collision the engine picks scatter, (n,2n), capture or fission in proportion to their cross
+sections. After an (n,2n) the neutron carries on as the first outgoing neutron and the second goes to
+a secondary bank, which is emptied (transported, in the same history and generation) before the next
+source particle starts. `get_tally().n2n_events` counts the reactions; `n2n_rate` is the track-length
+estimate of the same number. Both arguments are optional: without them there is no (n,2n), and results
+are identical to earlier versions for the same seed.
 
 ```python
 mlib = mcmr.MaterialLibrary()
@@ -320,7 +329,8 @@ thermal scattering matrices and cross sections agree to about 1e-6 (float32 prec
   self-shielding (f-tables, point-wise PMCROSS data) is kept in `data/srac/library/raw/`.
 - **Fast groups are temperature independent** (293 K): no Doppler effect, which SRAC takes from the
   f-tables and PEACO.
-- **(n,2n)** is treated as a one-neutron scatter (the engine has no scattering multiplicity).
+- **(n,2n)** is its own reaction (two neutrons out, see section 4); the outgoing groups of the two
+  neutrons are drawn independently from the same row of SRAC's (n,2n) matrix (no energy correlation).
 - **Scattering is isotropic** in the laboratory frame (P0, no transport correction), and particle
   directions are 2D; PIJ uses a transport correction and 3D directions.
 

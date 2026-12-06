@@ -34,6 +34,8 @@ PYBIND11_MODULE(_mcmr_cpp, m) {
         .def_readonly("history_generation", &Tally::history_generation)
         .def_readonly("k_used", &Tally::k_used)
         .def_readonly("k_estimate", &Tally::k_estimate)
+        .def_readonly("n2n_events", &Tally::n2n_events)
+        .def_readonly("n2n_rate", &Tally::n2n_rate)
         // Region-based tally grid (replaces the old absorp_by_material /
         // fission_by_material per-material counters): a resolution grid laid
         // independently over the whole world -- every fission/absorption event
@@ -146,11 +148,15 @@ PYBIND11_MODULE(_mcmr_cpp, m) {
             py::arg("n_groups"), py::arg("sigma_t"), py::arg("sigma_s"),
             py::arg("sigma_f"), py::arg("nu"),
             py::arg("chi_fission") = std::map<std::string, std::vector<double>>{},
-            py::arg("chi_scatter") = std::map<std::string, std::vector<std::vector<double>>>{})
+            py::arg("chi_scatter") = std::map<std::string, std::vector<std::vector<double>>>{},
+            py::arg("sigma_n2n") = std::map<std::string, std::vector<double>>{},
+            py::arg("chi_n2n") = std::map<std::string, std::vector<std::vector<double>>>{})
         .def("add_mixture", &SimulationMG::add_mixture,
             py::arg("name"), py::arg("component_names"),
             py::arg("sigma_t"), py::arg("sigma_s"), py::arg("sigma_f"), py::arg("nu"),
-            py::arg("chi_fission"), py::arg("chi_scatter"))
+            py::arg("chi_fission"), py::arg("chi_scatter"),
+            py::arg("sigma_n2n") = std::vector<std::vector<double>>{},
+            py::arg("chi_n2n") = std::vector<std::vector<std::vector<double>>>{})
         .def("set_std_error", &SimulationMG::set_std_error, py::arg("on"))
         .def("run", &SimulationMG::run, py::arg("n_gen") = 1, py::arg("k") = 1.0, py::arg("seed") = py::none())
         .def("export_xml", &SimulationMG::export_xml, py::arg("filename") = "mcmr_results_mg.xml")

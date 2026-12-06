@@ -21,6 +21,18 @@
 //     AFTER, so the top row is the distribution after scattering out of group
 //     0). Every row is normalized on its own, and any direction is allowed
 //     (the matrix decides what is down- or up-scatter).
+//   - (n,2n): a reaction of its own (NOT part of sigma_s). The neutron that
+//     reacted carries on as the FIRST outgoing neutron (fresh isotropic
+//     direction, group drawn from row g of chi_n2n); the SECOND one (its own
+//     isotropic direction, its own draw from the same row) is pushed into
+//     secondary_bank. After each source particle, secondary_bank is emptied --
+//     every secondary is transported to its death (and may add more) -- before
+//     the next source particle starts, all within the SAME history and the
+//     SAME generation (never into fission_bank: it is not a fission neutron and
+//     is not divided by k). A material without sigma_n2n has none.
+//   - event choice at a collision: [0, Sigma_t) is sliced into
+//     scatter | (n,2n) | capture | fission, in that order, with
+//     capture = Sigma_t - Sigma_s - Sigma_n2n - Sigma_f
 //   - fission: the parent dies (tallied into the region tally, at its
 //     position) and
 //     sample_fission_neutrons(nu[g]) children are pushed into fission_bank:
@@ -96,6 +108,13 @@ private:
     // vector has n_groups elements. All sigma are MACROSCOPIC [1/length].
     struct GroupComp {
         std::vector<double> sigma_t, sigma_s, sigma_f, nu;
+        std::vector<double> sigma_n2n;  // (n,2n) reaction; all zeros when not given
+
+        // (n,2n) outgoing-group matrix, one CUMULATIVE normalized distribution per
+        // row (same layout as chi_scatter_cdf); each of the two outgoing neutrons
+        // draws its group from row g. has_n2n == false: sigma_n2n is all zero.
+        bool has_n2n = false;
+        std::vector<std::vector<double>> chi_n2n_cdf;
 
         // fission spectrum chi, stored as a CUMULATIVE normalized distribution
         // (cdf[g] = P(child group <= g), cdf.back() == 1) so a child's group is
@@ -117,7 +136,7 @@ private:
     // distance to collision and the flux / reaction-rate tallies.
     struct GroupMat {
         std::vector<GroupComp> comps;  // never empty
-        std::vector<double> sigma_t, sigma_s, sigma_f;  // sums over comps
+        std::vector<double> sigma_t, sigma_s, sigma_f, sigma_n2n;  // sums over comps
     };
     std::map<std::string, GroupMat> materials;
 
@@ -130,12 +149,19 @@ private:
                                      const std::vector<double>& sf,
                                      const std::vector<double>& nu_m,
                                      const std::vector<double>& chi_f,
-                                     const std::vector<std::vector<double>>& chi_s);
+                                     const std::vector<std::vector<double>>& chi_s,
+                                     const std::vector<double>& sn2n,
+                                     const std::vector<std::vector<double>>& chi_n2n);
 
     // fission products accumulated during the CURRENT generation, to be
     // resampled (with replacement) into next generation's population. No
     // longer a FIFO -- cleared and rebuilt fresh every generation.
     std::vector<BankedNeutron> fission_bank;
+
+    // second neutrons of (n,2n) reactions, waiting to be transported in the
+    // CURRENT history (LIFO). Emptied after every source particle, before the
+    // next one starts; never carried across histories or generations.
+    std::vector<BankedNeutron> secondary_bank;
 
     Tally results;
 
@@ -144,7 +170,8 @@ private:
     // k_current * fission_bank.size() / N_particles at the end of each generation.
     double k_current = 1.0;
 
-    // transport ONE neutron until it dies (leak / capture / fission).
+    // transport ONE neutron until it dies (leak / capture / fission). An
+    // (n,2n) on the way pushes its second neutron into secondary_bank.
     // h_x / h_y: trajectory is recorded into them, pass nullptr to not record.
     void transport_one(double x, double y, double mu_x, double mu_y, int g, int ix, int iy,
                        std::mt19937& gen,
@@ -189,7 +216,13 @@ public:
         // missing from this map (or mapped to an empty matrix) has no chi_scatter.
         // A row of all zeros is only accepted for a group with sigma_s == 0 (that
         // group never scatters, so the row is never used).
-        const std::map<std::string, std::vector<std::vector<double>>>& chi_scatter_ = {}
+        const std::map<std::string, std::vector<std::vector<double>>>& chi_scatter_ = {},
+        // optional: material -> (n,2n) reaction cross section (n_groups long, >= 0).
+        // Missing = no (n,2n). sigma_s + sigma_f + sigma_n2n must not exceed sigma_t.
+        const std::map<std::string, std::vector<double>>& sigma_n2n_ = {},
+        // optional: material -> n_groups x n_groups (n,2n) matrix, same layout and
+        // per-row normalization as chi_scatter; required where sigma_n2n > 0.
+        const std::map<std::string, std::vector<std::vector<double>>>& chi_n2n_ = {}
     );
 
     // Define a MIXTURE material made of several components. Must be called AFTER
@@ -200,6 +233,9 @@ public:
     //                     already multiplied by the caller); nu is not scaled
     //   chi_fission     : [component][n_groups], an empty inner vector = none
     //   chi_scatter     : [component][n_groups][n_groups], an empty inner = none
+    //   sigma_n2n       : [component][n_groups] MACROSCOPIC, an empty inner = none;
+    //                     the whole list may be empty (= no component has (n,2n))
+    //   chi_n2n         : [component][n_groups][n_groups], same rules as sigma_n2n
     // `name` is the key the geometry refers to (it must also be listed in the
     // constructor's custom_materials) and must not clash with a material
     // already given to set_group_data().
@@ -211,7 +247,9 @@ public:
         const std::vector<std::vector<double>>& sigma_f_,
         const std::vector<std::vector<double>>& nu_,
         const std::vector<std::vector<double>>& chi_fission_,
-        const std::vector<std::vector<std::vector<double>>>& chi_scatter_
+        const std::vector<std::vector<std::vector<double>>>& chi_scatter_,
+        const std::vector<std::vector<double>>& sigma_n2n_ = {},
+        const std::vector<std::vector<std::vector<double>>>& chi_n2n_ = {}
     );
 
     // n_gen: number of generations to cycle through (see the class comment

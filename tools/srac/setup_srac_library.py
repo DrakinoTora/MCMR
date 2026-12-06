@@ -94,7 +94,7 @@ def matches_lock(fps, quiet=False):
     return not bad
 
 
-FORMAT_VERSION = 2   # must match extract_srac_public.py and mcmr/srac.py
+FORMAT_VERSION = 3   # must match extract_srac_public.py and mcmr/srac.py
 
 
 def mcmr_state():

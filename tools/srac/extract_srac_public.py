@@ -74,13 +74,14 @@ def build_mcmr(out):
 
     pm_ids = {m[1:4] for m in pm.members() if m[0] == "C" and m.endswith("0000")}
     idx = dict(
-        format_version=2,
+        format_version=3,
         source="SRAC 2006 public library SRACLIB-EDF70 (ENDF/B-VII.0): PFAST, PTHERMAL, PMCROSS",
         raw_members=counts,
         mcmr=dict(n_groups=NG, group_energy_bounds_eV=[float(x) for x in bounds],
                   structure="PFAST 1-62 + PTHERMAL 4-48 (cutoff 1.8554 eV); group 0 = highest energy",
                   contents="infinite dilution (no self-shielding); fast groups at 293 K; thermal at the "
-                           "tabulated temperature; (n,2n) as 1-to-1 transfer; sigma_s = total-capture-fission"),
+                           "tabulated temperature; (n,2n) as its own reaction (sigma_n2n, chi_n2n); "
+                           "sigma_s = total-capture-fission-n2n (elastic + inelastic)"),
         pmcross=mcross_control(pm),
         nuclides={}, skipped={})
 
@@ -96,7 +97,7 @@ def build_mcmr(out):
         tc = thermal_control(pt, zzmc)
         temps = [float(T) for T in tc["TEMP"][:tc["NTEMPT"]]]
         os.makedirs(os.path.join(xml_dir, key), exist_ok=True)
-        files, resid = {}, {}
+        files, resid, has_n2n = {}, {}, False
         try:
             for it, T in enumerate(temps):
                 d = build_isotope(pf, pt, zzmc, it)
@@ -104,6 +105,7 @@ def build_mcmr(out):
                 write_xml(os.path.join(out, rel), name, d)
                 files[f"{T:.2f}"] = rel
                 resid[f"{T:.2f}"] = d["info"]["balance_residual"]
+                has_n2n = d["sigma_n2n"] is not None
                 n_files += 1
         except ValueError as e:
             idx["skipped"][zzmc] = f"{e}; kept in raw/"
@@ -112,7 +114,7 @@ def build_mcmr(out):
         pn = [l for l, L in zip(range(1, 6), "PQSTU") if pt.has(f"{L}{zzmc}000")]
         idx["nuclides"][key] = dict(
             name=name, variant=variant, srac_fast=zzm, srac_thermal=zzmc, amass=fc["AMASS"],
-            fissile=bool(fc["IFISS"]), temperatures_K=temps, files=files, balance_residual=resid,
+            fissile=bool(fc["IFISS"]), n2n=has_n2n, temperatures_K=temps, files=files, balance_residual=resid,
             fast_ftable=bool(fc["IFS"]),
             fast_ftable_T=[float(x) for x in fc["TEMP"][:fc["NTEMPF"]]] if fc["IFS"] else [],
             thermal_ftable=[r for r in "CF" if pt.has(f"F{zzmc}00{r}")],

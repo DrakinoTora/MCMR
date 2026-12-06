@@ -96,7 +96,9 @@ SimulationMG::GroupComp SimulationMG::build_component(
     const std::vector<double>& sf,
     const std::vector<double>& nu_m,
     const std::vector<double>& chi_f,
-    const std::vector<std::vector<double>>& chi_s
+    const std::vector<std::vector<double>>& chi_s,
+    const std::vector<double>& sn2n,
+    const std::vector<std::vector<double>>& chi_n2n
 ) {
     if (static_cast<int>(st.size()) != n_groups_)
         throw std::invalid_argument("sigma_t for " + what + " must have exactly n_groups elements");
@@ -106,11 +108,18 @@ SimulationMG::GroupComp SimulationMG::build_component(
         throw std::invalid_argument("sigma_f wrong length for " + what);
     if (static_cast<int>(nu_m.size()) != n_groups_)
         throw std::invalid_argument("nu wrong length for " + what);
+    // sigma_n2n is optional: empty = no (n,2n) (all zeros)
+    if (!sn2n.empty() && static_cast<int>(sn2n.size()) != n_groups_)
+        throw std::invalid_argument("sigma_n2n for " + what + " must have exactly n_groups elements");
+    const std::vector<double> n2n = sn2n.empty() ? std::vector<double>(n_groups_, 0.0) : sn2n;
 
     for (int g = 0; g < n_groups_; ++g) {
-        if (ss[g] + sf[g] > st[g] + 1e-12)
-            throw std::invalid_argument("sigma_s + sigma_f exceeds sigma_t at group " + std::to_string(g) +
-                                         " for " + what);
+        if (!std::isfinite(n2n[g]) || n2n[g] < 0.0)
+            throw std::invalid_argument("sigma_n2n must be finite and non-negative at group " +
+                                         std::to_string(g) + " for " + what);
+        if (ss[g] + sf[g] + n2n[g] > st[g] * (1.0 + 1e-9) + 1e-12)
+            throw std::invalid_argument("sigma_s + sigma_f + sigma_n2n exceeds sigma_t at group " +
+                                         std::to_string(g) + " for " + what);
         if (nu_m[g] < 0.0)
             throw std::invalid_argument("nu can't be negative at group " + std::to_string(g) +
                                          " for " + what);
@@ -121,6 +130,7 @@ SimulationMG::GroupComp SimulationMG::build_component(
     comp.sigma_s = ss;
     comp.sigma_f = sf;
     comp.nu = nu_m;
+    comp.sigma_n2n = n2n;
 
     // chi_fission is optional, but "absent" means something different from
     // zeros (inherit the parent's group), so only a component that really
@@ -196,6 +206,50 @@ SimulationMG::GroupComp SimulationMG::build_component(
         comp.chi_scatter_cdf = std::move(cdf_rows);
     }
 
+    // chi_n2n: same per-row cdf as chi_scatter. Required as soon as some
+    // sigma_n2n > 0; a component without any (n,2n) needs (and keeps) none.
+    bool any_n2n = false;
+    for (int g = 0; g < n_groups_; ++g) any_n2n = any_n2n || n2n[g] > 0.0;
+    if (any_n2n && chi_n2n.empty())
+        throw std::invalid_argument("sigma_n2n > 0 for " + what +
+                                     " needs chi_n2n (where the two outgoing neutrons go)");
+    if (!chi_n2n.empty()) {
+        if (static_cast<int>(chi_n2n.size()) != n_groups_)
+            throw std::invalid_argument("chi_n2n for " + what + " must have exactly n_groups rows");
+        std::vector<std::vector<double>> cdf_rows(n_groups_);
+        for (int g = 0; g < n_groups_; ++g) {
+            const auto& row = chi_n2n[g];
+            if (static_cast<int>(row.size()) != n_groups_)
+                throw std::invalid_argument("chi_n2n row " + std::to_string(g) + " for " + what +
+                                             " must have exactly n_groups elements");
+            double total = 0.0;
+            for (int j = 0; j < n_groups_; ++j) {
+                if (!std::isfinite(row[j]) || row[j] < 0.0)
+                    throw std::invalid_argument("chi_n2n must be finite and non-negative, got " +
+                                                 std::to_string(row[j]) + " at row " + std::to_string(g) +
+                                                 ", column " + std::to_string(j) + " for " + what);
+                total += row[j];
+            }
+            std::vector<double> cdf(n_groups_);
+            if (total > 0.0) {
+                double running = 0.0;
+                for (int j = 0; j < n_groups_; ++j) {
+                    running += row[j];
+                    cdf[j] = running / total;
+                }
+                cdf.back() = 1.0;
+            } else {
+                if (n2n[g] > 0.0)
+                    throw std::invalid_argument("chi_n2n row " + std::to_string(g) + " for " + what +
+                                                 " sums to zero, but sigma_n2n[" + std::to_string(g) + "] > 0");
+                for (int j = 0; j < n_groups_; ++j) cdf[j] = (j >= g) ? 1.0 : 0.0;  // never sampled
+            }
+            cdf_rows[g] = std::move(cdf);
+        }
+        comp.has_n2n = any_n2n;
+        comp.chi_n2n_cdf = std::move(cdf_rows);
+    }
+
     return comp;
 }
 
@@ -206,7 +260,9 @@ void SimulationMG::set_group_data(
     const std::map<std::string, std::vector<double>>& sigma_f_,
     const std::map<std::string, std::vector<double>>& nu_,
     const std::map<std::string, std::vector<double>>& chi_fission_,
-    const std::map<std::string, std::vector<std::vector<double>>>& chi_scatter_
+    const std::map<std::string, std::vector<std::vector<double>>>& chi_scatter_,
+    const std::map<std::string, std::vector<double>>& sigma_n2n_,
+    const std::map<std::string, std::vector<std::vector<double>>>& chi_n2n_
 ) {
     if (n_groups_ <= 0)
         throw std::invalid_argument("n_groups must be positive");
@@ -229,6 +285,8 @@ void SimulationMG::set_group_data(
         const auto nu_it = nu_.find(name);
         const auto cf_it = chi_fission_.find(name);
         const auto cs_it = chi_scatter_.find(name);
+        const auto n2_it = sigma_n2n_.find(name);
+        const auto cn_it = chi_n2n_.find(name);
         static const std::vector<std::vector<double>> no_matrix;
 
         GroupComp comp = build_component(
@@ -237,13 +295,16 @@ void SimulationMG::set_group_data(
             sf_it != sigma_f_.end() ? sf_it->second : zeros,
             nu_it != nu_.end() ? nu_it->second : zeros,
             cf_it != chi_fission_.end() ? cf_it->second : none,
-            cs_it != chi_scatter_.end() ? cs_it->second : no_matrix);
+            cs_it != chi_scatter_.end() ? cs_it->second : no_matrix,
+            n2_it != sigma_n2n_.end() ? n2_it->second : none,
+            cn_it != chi_n2n_.end() ? cn_it->second : no_matrix);
 
         // a plain material is a mixture of ONE component: totals == the component
         GroupMat mat;
         mat.sigma_t = comp.sigma_t;
         mat.sigma_s = comp.sigma_s;
         mat.sigma_f = comp.sigma_f;
+        mat.sigma_n2n = comp.sigma_n2n;
         mat.comps.push_back(std::move(comp));
         built[name] = std::move(mat);
     }
@@ -260,7 +321,9 @@ void SimulationMG::add_mixture(
     const std::vector<std::vector<double>>& sigma_f_,
     const std::vector<std::vector<double>>& nu_,
     const std::vector<std::vector<double>>& chi_fission_,
-    const std::vector<std::vector<std::vector<double>>>& chi_scatter_
+    const std::vector<std::vector<std::vector<double>>>& chi_scatter_,
+    const std::vector<std::vector<double>>& sigma_n2n_,
+    const std::vector<std::vector<std::vector<double>>>& chi_n2n_
 ) {
     if (n_groups <= 0)
         throw std::invalid_argument("set_group_data() must be called before add_mixture()");
@@ -277,20 +340,30 @@ void SimulationMG::add_mixture(
         chi_fission_.size() != n || chi_scatter_.size() != n)
         throw std::invalid_argument("mixture '" + name + "': every per-component argument must have "
                                      "one entry per component (" + std::to_string(n) + ")");
+    // the (n,2n) lists are optional as a whole: empty = no component has (n,2n)
+    if ((!sigma_n2n_.empty() && sigma_n2n_.size() != n) || (!chi_n2n_.empty() && chi_n2n_.size() != n))
+        throw std::invalid_argument("mixture '" + name + "': sigma_n2n / chi_n2n must be empty or have "
+                                     "one entry per component (" + std::to_string(n) + ")");
+    static const std::vector<double> no_vector;
+    static const std::vector<std::vector<double>> no_matrix;
 
     GroupMat mat;
     mat.sigma_t.assign(n_groups, 0.0);
     mat.sigma_s.assign(n_groups, 0.0);
     mat.sigma_f.assign(n_groups, 0.0);
+    mat.sigma_n2n.assign(n_groups, 0.0);
 
     for (size_t i = 0; i < n; ++i) {
         const std::string what = "component '" + component_names[i] + "' of mixture '" + name + "'";
         GroupComp comp = build_component(n_groups, what, sigma_t_[i], sigma_s_[i], sigma_f_[i],
-                                         nu_[i], chi_fission_[i], chi_scatter_[i]);
+                                         nu_[i], chi_fission_[i], chi_scatter_[i],
+                                         sigma_n2n_.empty() ? no_vector : sigma_n2n_[i],
+                                         chi_n2n_.empty() ? no_matrix : chi_n2n_[i]);
         for (int g = 0; g < n_groups; ++g) {
             mat.sigma_t[g] += comp.sigma_t[g];
             mat.sigma_s[g] += comp.sigma_s[g];
             mat.sigma_f[g] += comp.sigma_f[g];
+            mat.sigma_n2n[g] += comp.sigma_n2n[g];
         }
         mat.comps.push_back(std::move(comp));
     }
@@ -321,7 +394,7 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
                     " collisions for a single neutron. This usually means the medium has "
                     "zero absorption/fission probability in some group while all boundaries "
                     "are reflective, so the neutron can never leak or die. Check sigma_a "
-                    "(sigma_t - sigma_s - sigma_f) and the geometry's boundary conditions.");
+                    "(sigma_t - sigma_s - sigma_f - sigma_n2n) and the geometry's boundary conditions.");
         }
         const MaterialInfo& cur_mat = grid.material_at(x, y, ix, iy);
         const GroupMat& mat = materials.at(cur_mat.symbol);
@@ -331,7 +404,8 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
         double Sigma_t = mat.sigma_t[g];
         double Sigma_s = mat.sigma_s[g];
         double Sigma_f = mat.sigma_f[g];
-        double Sigma_a = Sigma_t - Sigma_s - Sigma_f; // pure capture
+        double Sigma_n2n = mat.sigma_n2n[g];
+        double Sigma_a = Sigma_t - Sigma_s - Sigma_f - Sigma_n2n; // pure capture
 
         double R = dist_R(gen);
         double d_coll = -std::log(R) / Sigma_t;
@@ -346,6 +420,7 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
         // Sigma_f / Sigma_a of THIS segment's material and group (a segment never
         // spans two materials); Sigma_a clamped so inconsistent data can't score negative
         results.add_flux_track(x_prev, y_prev, x, y, g, Sigma_f, std::max(0.0, Sigma_a));
+        results.n2n_rate += d * Sigma_n2n;  // track-length estimate of the number of (n,2n) reactions
 
         if (d_coll >= d_surf) {
             if (hit_side != Side::None) {
@@ -381,7 +456,7 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
         // one interval per component. A one-component material skips the draw
         // entirely (so it consumes exactly the random numbers it always did).
         const GroupComp* comp = &mat.comps[0];
-        double Sigma_t_ev = Sigma_t, Sigma_s_ev = Sigma_s, Sigma_a_ev = Sigma_a;
+        double Sigma_t_ev = Sigma_t, Sigma_s_ev = Sigma_s, Sigma_a_ev = Sigma_a, Sigma_n2n_ev = Sigma_n2n;
         if (mat.comps.size() > 1) {
             const double u = dist_R(gen) * Sigma_t;
             double acc = 0.0;
@@ -399,11 +474,13 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
             comp = &mat.comps[sel];
             Sigma_t_ev = comp->sigma_t[g];
             Sigma_s_ev = comp->sigma_s[g];
-            Sigma_a_ev = Sigma_t_ev - Sigma_s_ev - comp->sigma_f[g];
+            Sigma_n2n_ev = comp->sigma_n2n[g];
+            Sigma_a_ev = Sigma_t_ev - Sigma_s_ev - comp->sigma_f[g] - Sigma_n2n_ev;
         }
 
-        // pick event by slicing [0, Sigma_t,i) into scatter / capture / fission,
-        // using the data of the nuclide that was hit
+        // pick event by slicing [0, Sigma_t,i) into scatter / (n,2n) / capture / fission,
+        // using the data of the nuclide that was hit. Without (n,2n) data Sigma_n2n_ev
+        // is 0: the (n,2n) slice is empty and the draws are the same as before it existed.
         double P = dist_R(gen) * Sigma_t_ev;
         if (P < Sigma_s_ev) {
             // isotropic scatter. New group: row g of this material's chi_scatter if it has
@@ -423,7 +500,22 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
                 std::uniform_int_distribution<int> dist_newg(0, g);
                 g = dist_newg(gen);
             }
-        } else if (P < Sigma_s_ev + Sigma_a_ev) {
+        } else if (P < Sigma_s_ev + Sigma_n2n_ev) {
+            // (n,2n): one neutron in, two out, both isotropic, each with its own group
+            // drawn from row g of the hit nuclide's chi_n2n. This neutron carries on as
+            // the first one; the second waits in secondary_bank (same history,
+            // same generation -- transported once this neutron has died).
+            results.n2n_events++;
+            const std::vector<double>& row_cdf = comp->chi_n2n_cdf[g];
+            double phi1 = dist_phi(gen);
+            int g1 = static_cast<int>(std::upper_bound(row_cdf.begin(), row_cdf.end(), dist_R(gen)) - row_cdf.begin());
+            double phi2 = dist_phi(gen);
+            int g2 = static_cast<int>(std::upper_bound(row_cdf.begin(), row_cdf.end(), dist_R(gen)) - row_cdf.begin());
+            secondary_bank.push_back({x, y, std::cos(phi2), std::sin(phi2), g2});
+            mu_x = std::cos(phi1);
+            mu_y = std::sin(phi1);
+            g = g1;
+        } else if (P < Sigma_s_ev + Sigma_n2n_ev + Sigma_a_ev) {
             alive = false;
             results.add_absorp_hit(x, y);
         } else {
@@ -473,6 +565,7 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
     results.seed = resolve_seed(seed);
     results.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), n_groups, std_error_enabled);
     fission_bank.clear();
+    secondary_bank.clear();
     k_current = k;
 
     std::mt19937 gen = make_rng(results.seed);
@@ -594,7 +687,6 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
             transport_one(sp.x, sp.y, sp.mu_x, sp.mu_y, sp.g, ix, iy, gen,
                           save_history ? &h_x : nullptr,
                           save_history ? &h_y : nullptr);
-            results.end_history();  // one population member = one history (for tally standard errors)
 
             // trajectory saving resets every generation: the first max_history_save
             // particles OF EACH GENERATION get their own entry, tagged with gen_idx
@@ -603,6 +695,34 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
                 results.y_history.push_back(h_y);
                 results.history_generation.push_back(gen_idx);
             }
+
+            // (n,2n) secondaries of THIS source particle: empty the bank before the
+            // next source particle starts. A secondary may itself do (n,2n) and push
+            // more; all of them belong to this history. A saved particle's
+            // secondaries get their own trajectory entries (same generation tag).
+            long long n_sec = 0;
+            while (!secondary_bank.empty()) {
+                const BankedNeutron sn = secondary_bank.back();
+                secondary_bank.pop_back();
+                if (++n_sec > 10'000'000)
+                    throw std::runtime_error(
+                        "more than 10,000,000 (n,2n) secondaries from one source neutron: the (n,2n) "
+                        "data multiply without limit (check sigma_n2n against capture and leakage)");
+                int sx, sy;
+                grid.find_index(sn.x, sn.y, sx, sy);
+                std::vector<double> s_x, s_y;
+                if (save_history) { s_x.push_back(sn.x); s_y.push_back(sn.y); }
+                transport_one(sn.x, sn.y, sn.mu_x, sn.mu_y, sn.g, sx, sy, gen,
+                              save_history ? &s_x : nullptr,
+                              save_history ? &s_y : nullptr);
+                if (save_history) {
+                    results.x_history.push_back(std::move(s_x));
+                    results.y_history.push_back(std::move(s_y));
+                    results.history_generation.push_back(gen_idx);
+                }
+            }
+
+            results.end_history();  // one population member (+ its secondaries) = one history
         }
 
         print_progress(N_particles, gen_idx, true);

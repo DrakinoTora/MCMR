@@ -31,6 +31,9 @@ in the proportions of the element-wise interpolated transfers, with SRAC's inter
 
 The fast groups (0-61) are temperature independent: infinite dilution, no self-shielding and no
 Doppler effect (in SRAC those come from the f-tables and PEACO). See data/srac/README.md.
+
+(n,2n) is a reaction of its own (sigma_n2n, chi_n2n; fast groups only, so never interpolated):
+sigma_s = elastic + inelastic = sigma_t - sigma_c - sigma_f - sigma_n2n.
 """
 import json
 import os
@@ -45,7 +48,7 @@ from .group_material import GroupIsotope, MaterialLibrary, canonical_isotope_nam
 __all__ = ["SracLibrary"]
 
 ENV_VAR = "MCMR_SRAC_DIR"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 _NGF = 62                     # fast groups 0-61; thermal groups 62-106
 _UP = slice(59, 62)           # up-scatter destinations above the cutoff (thermal library groups 1-3)
 _SETUP = "python3 tools/srac/setup_srac_library.py"
@@ -144,6 +147,13 @@ def _interpolate(T, pts, arrays, log_rule=True):
 def _numbers(element, tag):
     el = element.find(tag)
     return None if el is None or not el.text else np.array([float(v) for v in el.text.split(",")])
+
+
+def _n2n_args(d):
+    """sigma_n2n / chi_n2n keyword arguments of GroupIsotope from one tabulated file."""
+    if d["sigma_n2n"] is None:
+        return {}
+    return dict(sigma_n2n=d["sigma_n2n"].tolist(), chi_n2n=d["chi_n2n"].tolist())
 
 
 class SracLibrary:
@@ -270,6 +280,9 @@ class SracLibrary:
             if d["capture"] is None:
                 raise RuntimeError(f"{relative} has no <capture>: rebuild the library with {_SETUP} --force")
             d["chi_scatter"] = np.array([[float(v) for v in r.text.split(",")] for r in el.find("chi_scatter")])
+            d["sigma_n2n"] = _numbers(el, "sigma_n2n")       # None: no (n,2n) data for this nuclide
+            n2 = el.find("chi_n2n")
+            d["chi_n2n"] = None if n2 is None else np.array([[float(v) for v in r.text.split(",")] for r in n2])
             d["name"] = el.get("name")
             self._data[relative] = d
         return self._data[relative]
@@ -299,7 +312,7 @@ class SracLibrary:
             d = data[0]
             iso = GroupIsotope(d["name"], d["sigma_t"].tolist(), d["sigma_s"].tolist(), d["sigma_f"].tolist(),
                                d["nu"].tolist(), chi_fission=None if d["chi_fission"] is None else d["chi_fission"].tolist(),
-                               chi_scatter=d["chi_scatter"].tolist())
+                               chi_scatter=d["chi_scatter"].tolist(), **_n2n_args(d))
         else:
             iso = self._interpolated(T, [temps[i] for i in idx], data)
         self._cache[(key, T)] = iso
@@ -324,8 +337,10 @@ class SracLibrary:
         chi = base["chi_scatter"].copy()
         sigma_t[th], sigma_f[th], nus[th] = tot, np.clip(fis, 0.0, None), np.clip(nu, 0.0, None)
         # SRAC renormalises each row to sigma_t - sigma_c - sigma_f; MCMR normalises the row itself
+        # (n,2n) only exists in the fast groups, so the thermal rows need no n2n term
         sigma_s[th] = np.clip(tot - cap - fis, 0.0, None)
-        sigma_s = np.minimum(sigma_s, sigma_t - sigma_f)
+        n2n = base["sigma_n2n"] if base["sigma_n2n"] is not None else 0.0
+        sigma_s = np.minimum(sigma_s, sigma_t - sigma_f - n2n)
         chi[th, th] = matrix
         chi[th, _UP] = up_cols
         empty = (chi[th].sum(axis=1) <= 0) & (sigma_s[th] > 0)
@@ -333,7 +348,7 @@ class SracLibrary:
             raise ValueError(f"{base['name']} at {T:g} K: empty scattering row after interpolation")
         return GroupIsotope(base["name"], sigma_t.tolist(), sigma_s.tolist(), sigma_f.tolist(), nus.tolist(),
                             chi_fission=None if base["chi_fission"] is None else base["chi_fission"].tolist(),
-                            chi_scatter=chi.tolist())
+                            chi_scatter=chi.tolist(), **_n2n_args(base))
 
     def load(self, isotopes, T=None, bound=None):
         """Return a MaterialLibrary holding only the requested isotopes, for inspecting or
@@ -365,5 +380,5 @@ class SracLibrary:
             if iso.name in lib.isotopes:
                 raise ValueError(f"{iso.name} requested more than once")
             lib.add_isotope(iso.name, iso.sigma_t, iso.sigma_s, iso.sigma_f, iso.nu,
-                            iso.chi_fission, iso.chi_scatter)
+                            iso.chi_fission, iso.chi_scatter, iso.sigma_n2n, iso.chi_n2n)
         return lib
