@@ -185,7 +185,7 @@ name (`"fuel"`, `"water"`) must be a mixture defined with `add_mixture()` (group
 ### 2. Running a simulation
 
 ```python
-sim = world.run(N, mode="group", group_materials=lib, n_gen=60, k=1.0, seed=1,
+sim = world.run(N, mode="group", group_materials=lib, n_gen=60, n_inactive=10, k=1.0, seed=1,
                 resolution=50, max_save=10, std_error=True)
 tally = sim.get_tally()
 ```
@@ -196,6 +196,7 @@ tally = sim.get_tally()
 | `mode` | `"continuous"` (default) or `"group"` |
 | `group_materials` | group mode: a `MaterialLibrary` or a `SracLibrary` |
 | `n_gen` | group mode: number of generations. Generation 2 onwards is resampled from the previous fission bank, keeping N fixed |
+| `n_inactive` | group mode: number of inactive generations (default 0). They run normally and their k is recorded, but none of their scores are kept: tallies, standard errors, `n_histories`, leakage and (n,2n) counts cover the active generations only. `0 <= n_inactive < n_gen` |
 | `k` | group mode: initial k; each fission samples nu/k neutrons, and k is updated every generation |
 | `seed` | integer for reproducible runs; the seed used is always in `tally.seed` |
 | `resolution` | tally grid laid over the world: one number or `(nx, ny)`; default one cell per world unit |
@@ -205,8 +206,11 @@ tally = sim.get_tally()
 Useful fields of `tally`: `k_estimate` and `k_used` (one value per generation), `seed`,
 `n_histories`, `leak_top`/`leak_bottom`/`leak_left`/`leak_right`, the region tallies `flux_tally`,
 `fission_tally`, `absorp_tally`, `fission_rate_tally`, `absorp_rate_tally` (flat, row-major over a
-`tally_nx` by `tally_ny` grid) and their standard errors (`..._se`, `..._se_total`). Discard the first
-generations (the fission source is still converging) before averaging k.
+`tally_nx` by `tally_ny` grid) and their standard errors (`..._se`, `..._se_total`), and `n_inactive`.
+The first generations are not converged yet (the fission source is still settling): set `n_inactive`
+so the tallies leave them out, and average `k_estimate[n_inactive:]` for k (`k_estimate` keeps every
+generation). With the same seed the neutrons do not depend on `n_inactive`, so the active tallies equal
+the full-run tallies minus those of the first `n_inactive` generations.
 
 ### 3. Continuous-energy mode
 
@@ -343,7 +347,7 @@ sim.export_xml("result.xml")
 world.export("world.xml")
 
 p = mcmr.ResultsPlotter("result.xml")
-p.plot_k_generations(skip=10)                          # k per generation
+p.plot_k_generations()                                 # k per generation (skip defaults to n_inactive)
 p.plot_flux_heatmap(world_xml="world.xml")             # group=g for one group
 p.plot_fission_rate_heatmap(world_xml="world.xml")
 p.plot_absorption_rate_heatmap(world_xml="world.xml")

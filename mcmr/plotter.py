@@ -345,6 +345,8 @@ class ResultsPlotter:
         skip : optional int. If given, the first `skip` generations are treated as
                 inactive/warm-up and a dashed line shows the mean k_estimate of the
                 remaining generations (with the mean +/- std in the legend).
+                If omitted, the run's own n_inactive (<n_inactive> in the XML) is
+                used when it is greater than 0.
         """
         el = self.root.find(".//k_generations")
         gens = el.findall("generation") if el is not None else []
@@ -356,6 +358,11 @@ class ResultsPlotter:
         ids = [int(g.get("id")) for g in gens]
         k_used = [float(g.get("k_used")) for g in gens]
         k_est = [float(g.get("k_estimate")) for g in gens]
+
+        if skip is None:
+            n_inactive_el = self.root.find(".//summary/n_inactive")
+            if n_inactive_el is not None and int(n_inactive_el.text) > 0:
+                skip = int(n_inactive_el.text)
 
         fig, ax = plt.subplots(figsize=(8, 5))
         ax.axhline(1.0, color="gray", linestyle=":", linewidth=1.2)

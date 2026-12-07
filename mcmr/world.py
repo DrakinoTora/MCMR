@@ -316,7 +316,7 @@ class World:
     # Run simulation
     # ------------------------------------------------------------------ #
     def run(self, N, max_save=10, mode="continuous", group_materials=None, n_gen=1, resolution=None, k=1.0, seed=None,
-            std_error=True):
+            std_error=True, n_inactive=0):
         """Run the Monte Carlo simulation for this world. Returns a Simulation
         (or SimulationMG) object, already .run().
 
@@ -344,6 +344,18 @@ class World:
                    left sitting in the bank, uncounted beyond the fission tally
                    (see below), never transported. Ignored (must stay 1) for
                    mode="continuous", which has no concept of generations.
+        n_inactive : mode="group" only. Number of INACTIVE generations
+                   (default 0 = every generation scores). The first n_inactive
+                   generations run as usual (they converge the fission source;
+                   their k is still in k_used / k_estimate and the XML) but
+                   their scores are discarded: the region tallies and their
+                   standard errors, n_histories, leakage, G_born / G_leak and
+                   the (n,2n) counts cover generations n_inactive+1..n_gen
+                   only. Must satisfy 0 <= n_inactive < n_gen. The random
+                   sequence does not depend on it: the same seed gives the same
+                   neutrons and k for any n_inactive. Recorded as
+                   get_tally().n_inactive and <n_inactive> in the XML. Must
+                   stay 0 for mode="continuous".
         k        : mode="group" only. Initial multiplication factor for
                    generation 1 (default 1.0). Every fission samples its
                    neutron count from nu/k instead of nu. After each generation
@@ -408,8 +420,15 @@ class World:
                 raise ValueError("k only applies to mode='group' (continuous has no fission)")
             if n_gen != 1:
                 raise ValueError("n_gen only applies to mode='group' (continuous has no generations)")
+            if n_inactive != 0:
+                raise ValueError("n_inactive only applies to mode='group' (continuous has no generations)")
             return self._run_continuous(N, max_save, res_x, res_y, seed, std_error)
-        return self._run_group(N, max_save, group_materials, n_gen, res_x, res_y, k, seed, std_error)
+        if isinstance(n_inactive, bool) or not isinstance(n_inactive, int):
+            raise TypeError(f"n_inactive must be an int, got {type(n_inactive).__name__}")
+        if not 0 <= n_inactive < n_gen:
+            raise ValueError(f"n_inactive must satisfy 0 <= n_inactive < n_gen, got n_inactive={n_inactive}, "
+                             f"n_gen={n_gen}")
+        return self._run_group(N, max_save, group_materials, n_gen, res_x, res_y, k, seed, std_error, n_inactive)
 
     @staticmethod
     def _validate_seed(seed):
@@ -476,7 +495,8 @@ class World:
         sim.run(seed)
         return sim
 
-    def _run_group(self, N, max_save, group_materials, n_gen, res_x, res_y, k=1.0, seed=None, std_error=True):
+    def _run_group(self, N, max_save, group_materials, n_gen, res_x, res_y, k=1.0, seed=None, std_error=True,
+                   n_inactive=0):
         from ._mcmr_cpp import SimulationMG, canonical_material_name
 
         if group_materials is None:
@@ -593,7 +613,7 @@ class World:
                             sigma_f=d["sigma_f"], nu=d["nu"], chi_fission=d["chi_fission"],
                             chi_scatter=d["chi_scatter"], sigma_n2n=d["sigma_n2n"], chi_n2n=d["chi_n2n"])
         sim.set_std_error(bool(std_error))
-        sim.run(n_gen, k, seed)
+        sim.run(n_gen, k, seed, n_inactive)
         return sim
 
     def _isotope_data(self, mname, library):

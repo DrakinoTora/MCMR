@@ -546,11 +546,14 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
     }
 }
 
-void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
+void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed, int n_inactive) {
     if (n_groups <= 0)
         throw std::invalid_argument("set_group_data() must be called before run()");
     if (n_gen <= 0)
         throw std::invalid_argument("n_gen must be positive");
+    if (n_inactive < 0 || n_inactive >= n_gen)
+        throw std::invalid_argument("n_inactive must satisfy 0 <= n_inactive < n_gen (got n_inactive = " +
+                                    std::to_string(n_inactive) + ", n_gen = " + std::to_string(n_gen) + ")");
     if (!(k > 0.0))
         throw std::invalid_argument("k must be positive");
 
@@ -563,7 +566,30 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
     // that half, results = Tally{} covers the rest).
     results = Tally{};
     results.seed = resolve_seed(seed);
+    results.n_inactive = n_inactive;
     results.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), n_groups, std_error_enabled);
+
+    // End of the inactive generations: throw away everything they scored by
+    // starting a fresh Tally, keeping only what belongs to the whole run (seed,
+    // k per generation, trajectories). Called once, before the first active
+    // generation transports anything (and also if the chain dies out before
+    // any active generation, so no inactive score is ever reported).
+    bool inactive_discarded = (n_inactive == 0);
+    auto discard_inactive_scores = [&]() {
+        if (inactive_discarded) return;
+        inactive_discarded = true;
+        Tally fresh;
+        fresh.seed = results.seed;
+        fresh.n_inactive = results.n_inactive;
+        fresh.k_used = std::move(results.k_used);
+        fresh.k_estimate = std::move(results.k_estimate);
+        fresh.x_history = std::move(results.x_history);
+        fresh.y_history = std::move(results.y_history);
+        fresh.history_generation = std::move(results.history_generation);
+        fresh.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), n_groups, std_error_enabled);
+        results = std::move(fresh);
+    };
+
     fission_bank.clear();
     secondary_bank.clear();
     k_current = k;
@@ -578,6 +604,7 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
     py::print(" MCMR Simulation Engine (multi-group)");
     py::print(" Particles / Generation :", N_particles);
     py::print(" Generations            :", n_gen);
+    py::print(" Inactive Generations   :", n_inactive);
     py::print(" Number of Groups       :", n_groups);
     py::print(" Seed                   :", results.seed);
     py::print("====================================================");
@@ -606,6 +633,7 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
 
         std::stringstream ss;
         ss << "\rGen " << gen_idx << "/" << n_gen
+           << (gen_idx <= n_inactive ? " (inactive)" : "")
            << " | Particle: [" << current << "/" << N_particles << "] (" << percent << "%)"
            << " | Fission bank: " << fission_bank.size() << "      ";  // trailing spaces wipe a longer old line
 
@@ -667,6 +695,9 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
         // for generation 1, was already empty) -- clear it so it only accumulates
         // THIS generation's fresh fission events from here on
         fission_bank.clear();
+
+        // first active generation: drop the scores of the inactive ones
+        if (gen_idx == n_inactive + 1) discard_inactive_scores();
 
         // the k this generation runs with (recorded in the XML, not printed)
         results.k_used.push_back(k_current);
@@ -737,6 +768,13 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed) {
         double k_est = k_current * static_cast<double>(fission_bank.size()) / N_particles;
         results.k_estimate.push_back(k_est);
         if (k_est > 0.0) k_current = k_est;
+    }
+
+    // the chain died out before any active generation: report no inactive scores
+    if (!inactive_discarded) {
+        py::print("Warning: the run stopped before the first active generation (n_inactive =",
+                  n_inactive, ") -- the tallies are empty.");
+        discard_inactive_scores();
     }
 
     auto end_time = std::chrono::high_resolution_clock::now();

@@ -77,6 +77,15 @@ struct Tally {
     std::vector<double> k_used;
     std::vector<double> k_estimate;
 
+    // Group mode only: number of INACTIVE generations of the run (run()'s
+    // n_inactive). Generations 1..n_inactive are transported (they converge the
+    // fission source and their k is still recorded in k_used / k_estimate above)
+    // but score NOTHING else: every other field of this Tally -- region tallies
+    // and their standard errors, n_histories, leakage, G_born / G_leak, (n,2n)
+    // counts -- covers the active generations n_inactive+1..n_gen only.
+    // Trajectories (x_history, ...) are kept for every generation.
+    int n_inactive = 0;
+
     // Group mode only: (n,2n) over the whole run (every generation, every cell).
     //   n2n_events : number of (n,2n) reactions sampled (= number of secondary
     //                neutrons pushed into the secondary bank)

@@ -268,9 +268,22 @@ public:
     //
     // seed: fixed 64-bit seed -> identical results every time (same build/platform).
     // Empty -> a random seed is drawn; it is recorded in get_tally().seed.
+    //
+    // n_inactive: number of INACTIVE generations (default 0 = every generation
+    // scores, as before). Generations 1..n_inactive run normally -- same
+    // transport, same random numbers, k recorded in k_used / k_estimate -- but
+    // when generation n_inactive+1 starts, every score they made is thrown away
+    // (region tallies, standard errors, n_histories, leakage, G_born / G_leak,
+    // (n,2n) counts), so those cover the active generations only. Must satisfy
+    // 0 <= n_inactive < n_gen. The random sequence does not depend on
+    // n_inactive: the same seed gives the same neutrons, k and trajectories for
+    // any n_inactive, and the active tallies equal (tally with n_inactive = 0)
+    // minus (tally of the first n_inactive generations).
+    //
     // Turn the per-history standard-error bookkeeping on/off for the next run() (default on).
     void set_std_error(bool on) { std_error_enabled = on; }
-    void run(int n_gen = 1, double k = 1.0, std::optional<std::uint64_t> seed = std::nullopt);
+    void run(int n_gen = 1, double k = 1.0, std::optional<std::uint64_t> seed = std::nullopt,
+             int n_inactive = 0);
     void export_xml(const std::string& filename = "mcmr_results_mg.xml");
 
     Tally get_tally() const { return results; }
