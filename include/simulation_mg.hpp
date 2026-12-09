@@ -139,6 +139,9 @@ private:
         std::vector<double> sigma_t, sigma_s, sigma_f, sigma_n2n;  // sums over comps
     };
     std::map<std::string, GroupMat> materials;
+    // materials by MaterialInfo::mg_id (pointers into `materials`), rebuilt at the
+    // start of every run(); transport_one() reads a step's data through it
+    std::vector<const GroupMat*> material_table;
 
     // Validate one component's raw arrays and turn them into a GroupComp.
     // `what` completes the error messages ("... for <what>"), e.g. "material 'Fe'"

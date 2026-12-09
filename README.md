@@ -106,40 +106,6 @@ SracLibrary('.../mcmr/data/srac/library', 412 isotopes, 434 entries with variant
 After `git pull`, re-run steps 3 and 4 if `tools/srac/` or `data/srac/srac_library.lock` changed
 (`python3 tools/srac/setup_srac_library.py --force`, then `pip install .`).
 
-## Quick start
-
-A UO2 pin cell (the SRAC `Test` benchmark geometry) with the SRAC library, infinite lattice:
-
-```python
-import numpy as np
-import mcmr
-
-lib = mcmr.SracLibrary()
-
-pitch = 1.265
-c = pitch / 2
-geom = mcmr.Geometry(pitch, pitch, default_material="water",
-                     bc_top="reflective", bc_bot="reflective",
-                     bc_left="reflective", bc_right="reflective")
-
-# atom densities in atoms/(barn cm); temperature in K; bound thermal scattering per isotope
-geom.add_mixture("fuel",  {"U235": 1.5122e-3, "U238": 2.1477e-2, "O16": 4.5945e-2}, T=900)
-geom.add_mixture("clad",  {"Zr": 4.3107e-2}, T=600)
-geom.add_mixture("water", {"H1": 4.4148e-2, "O16": 2.2074e-2}, T=600, bound={"H1": "H2O"})
-
-geom.add_circle(c, c, 0.476, material="clad", source=0)
-geom.add_circle(c, c, 0.412, material="fuel", source=1)   # drawn on top of the cladding
-
-world = geom.build()
-sim = world.run(N=5000, mode="group", group_materials=lib, n_gen=60, seed=1)
-
-k = np.array(sim.get_tally().k_estimate[10:])            # skip the first 10 generations
-print(f"k-inf = {k.mean():.4f} +/- {k.std(ddof=1) / np.sqrt(len(k)):.4f}")
-```
-
-The result is about 0.95. SRAC PIJ gives 1.42 for this cell because it applies resonance
-self-shielding, which this library does not (see [Limitations](#limitations-of-the-srac-library)).
-
 ## User guide
 
 ### 1. Geometry

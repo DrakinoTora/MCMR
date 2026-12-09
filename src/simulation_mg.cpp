@@ -84,6 +84,7 @@ SimulationMG::SimulationMG(int N, double x_world, double y_world,
         flat_source_weights[n_grid_cells + i] = circle_source[i];
         total += circle_source[i];
     }
+    grid.build_circle_index();  // all circles are in: index them for fast lookups
 
     if (total <= 0.0)
         throw std::invalid_argument("sum of all sources (grid cells + circles) must be greater than 0");
@@ -397,7 +398,10 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
                     "(sigma_t - sigma_s - sigma_f - sigma_n2n) and the geometry's boundary conditions.");
         }
         const MaterialInfo& cur_mat = grid.material_at(x, y, ix, iy);
-        const GroupMat& mat = materials.at(cur_mat.symbol);
+        // by index (no string compare); a material without group data keeps
+        // mg_id = -1 and is looked up by name, which reports it as before
+        const GroupMat& mat = cur_mat.mg_id >= 0 ? *material_table[cur_mat.mg_id]
+                                                 : materials.at(cur_mat.symbol);
 
         // TOTALS over the material's components: they set the distance to
         // collision and the flux / reaction-rate tallies of this segment
@@ -439,13 +443,22 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
                 } else {
                     if (hit_side == Side::Left || hit_side == Side::Right) mu_x = -mu_x;
                     else mu_y = -mu_y;
+                    // the edge point may lie in another cell (an interior grid line
+                    // within kNudge of the edge was passed on the way)
+                    grid.find_index(x, y, ix, iy);
                     if (save_history) { h_x->push_back(x); h_y->push_back(y); }
                     continue;
                 }
             }
-            x += 1e-6 * mu_x;
-            y += 1e-6 * mu_y;
-            grid.find_index(x, y, ix, iy);
+            x += kNudge * mu_x;
+            y += kNudge * mu_y;
+            if (!grid.find_index(x, y, ix, iy)) {
+                // safety net (distance_to_boundary should prevent this): never continue
+                // from outside the world with a stale cell -- step back; the next
+                // distance_to_boundary call returns the world edge
+                x -= kNudge * mu_x;
+                y -= kNudge * mu_y;
+            }
             continue;
         }
 
@@ -556,6 +569,19 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed, i
                                     std::to_string(n_inactive) + ", n_gen = " + std::to_string(n_gen) + ")");
     if (!(k > 0.0))
         throw std::invalid_argument("k must be positive");
+
+    // number the materials and give every cell / circle its material's number, so
+    // transport takes the data by index (materials may have changed since the last run)
+    material_table.clear();
+    std::map<std::string, int> material_id;
+    for (const auto& kv : materials) {
+        material_id[kv.first] = static_cast<int>(material_table.size());
+        material_table.push_back(&kv.second);
+    }
+    grid.assign_material_ids([&](const std::string& symbol) {
+        const auto it = material_id.find(symbol);
+        return it == material_id.end() ? -1 : it->second;
+    });
 
     auto start_time = std::chrono::high_resolution_clock::now();
 

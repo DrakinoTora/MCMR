@@ -21,6 +21,12 @@ struct CircleRegion {
 enum class BoundaryType { Vacuum, Reflective };
 enum class Side { None, Left, Right, Bottom, Top };
 
+// Step taken past an interior boundary (grid line or circle) after crossing it, so
+// the neutron is clearly inside the next region. distance_to_boundary() never lets
+// this step carry a neutron out of the world: a world edge closer than kNudge beyond
+// the nearest interior boundary is reported as the boundary hit instead.
+inline constexpr double kNudge = 1e-6;
+
 BoundaryType parse_boundary_type(const std::string& name);
 
 // Grid 2D
@@ -40,6 +46,20 @@ private:
     // symbol. Matched EXACTLY (callers pass the canonical spelling).
     std::set<std::string> custom_materials_;
     MaterialInfo resolve_material(const std::string& name) const;
+
+    // Circle index: a uniform grid over the world used ONLY to find which circles
+    // can contain a point or be crossed by a ray, so material_at() and
+    // distance_to_boundary() test a few circles instead of all of them. It is not a
+    // transport boundary (no extra steps) and independent of x_grid / y_grid, so
+    // results are the same as scanning every circle. Built by build_circle_index();
+    // while it is missing or out of date (circles added later) every query falls
+    // back to scanning all circles.
+    int cidx_nx_ = 0, cidx_ny_ = 0;
+    double cidx_hx_ = 0.0, cidx_hy_ = 0.0;
+    std::vector<int> cidx_start_;   // circles of index cell k = j * cidx_nx_ + i are
+    std::vector<int> cidx_items_;   // cidx_items_[cidx_start_[k] .. cidx_start_[k + 1]), ascending
+    std::size_t cidx_n_circles_ = 0;
+    bool circle_index_ready(double x, double y) const;
 
 public:
     Grid(double x_world, double y_world,
@@ -64,6 +84,20 @@ public:
     // register a true circular region; throws if it doesn't fit entirely inside the world
     void add_circle(double cx, double cy, double r, const std::string& material_name);
     int num_circles() const { return static_cast<int>(circles.size()); }
+
+    // (re)build the circle index from the current circles; call after the last
+    // add_circle(). Cell size = the median circle radius (at most 2^20 cells).
+    void build_circle_index();
+
+    // set MaterialInfo::mg_id of every cell and circle: id_of(symbol), -1 if unknown
+    template <class IdOf>
+    void assign_material_ids(IdOf&& id_of) {
+        for (auto& column : regions)
+            for (auto& r : column) r.material.mg_id = id_of(r.material.symbol);
+        for (auto& c : circles) c.material.mg_id = id_of(c.material.symbol);
+    }
+    int circle_index_nx() const { return cidx_nx_; }
+    int circle_index_ny() const { return cidx_ny_; }
     const CircleRegion& circle_at_index(int i) const { return circles[i]; }
 
     // actual material at a point, accounting for circles drawn on top of the grid cell
@@ -71,7 +105,10 @@ public:
 
     // distance to boundary; hit_side is set when the boundary hit is a world edge.
     // Also checks every circle for a line-circle intersection along (mu_x, mu_y) --
-    // whichever event (rectangle edge or circle boundary) is closer wins.
+    // whichever event (rectangle edge or circle boundary) is closer wins. A world edge
+    // reached within kNudge of the nearest interior boundary (e.g. a grid line meeting
+    // the world edge), or a point already outside the world, gives the world edge, so
+    // the caller reflects / leaks instead of nudging the neutron out of the world.
     double distance_to_boundary(double x, double y, double mu_x, double mu_y,
                                  int ix, int iy, Side& hit_side) const;
 

@@ -84,6 +84,7 @@ Simulation::Simulation(int N, double x_world, double y_world,
         flat_source_weights[n_grid_cells + i] = circle_source[i];
         total += circle_source[i];
     }
+    grid.build_circle_index();  // all circles are in: index them for fast lookups
 
     if (total <= 0.0)
         throw std::invalid_argument("sum of all sources (grid cells + circles) must be greater than 0");
@@ -255,6 +256,9 @@ void Simulation::run(std::optional<std::uint64_t> seed) {
                         } else {
                             mu_y = -mu_y;
                         }
+                        // the edge point may lie in another cell (an interior grid line
+                        // within kNudge of the edge was passed on the way)
+                        grid.find_index(x, y, ix, iy);
                         if (save_history) {
                             h_x.push_back(x);
                             h_y.push_back(y);
@@ -263,9 +267,15 @@ void Simulation::run(std::optional<std::uint64_t> seed) {
                     }
                 }
 
-                x += 1e-6 * mu_x;
-                y += 1e-6 * mu_y;
-                grid.find_index(x, y, ix, iy);
+                x += kNudge * mu_x;
+                y += kNudge * mu_y;
+                if (!grid.find_index(x, y, ix, iy)) {
+                    // safety net (distance_to_boundary should prevent this): never continue
+                    // from outside the world with a stale cell -- step back; the next
+                    // distance_to_boundary call returns the world edge
+                    x -= kNudge * mu_x;
+                    y -= kNudge * mu_y;
+                }
                 continue;
             }
 
