@@ -12,3 +12,4 @@ env/
 # Install it with: python3 tools/srac/setup_srac_library.py   (see data/srac/README.md)
 data/srac/library/
 srac_raw.zip
+demo/p2-3/p2a_result.xml
