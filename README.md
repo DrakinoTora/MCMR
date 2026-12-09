@@ -162,6 +162,7 @@ tally = sim.get_tally()
 | `mode` | `"continuous"` (default) or `"group"` |
 | `group_materials` | group mode: a `MaterialLibrary` or a `SracLibrary` |
 | `n_gen` | group mode: number of generations. Generation 2 onwards is resampled from the previous fission bank, keeping N fixed |
+| `tallies` | which track-length tallies to score: `None` (default) = all of `"flux"`, `"fission_rate"`, `"absorp_rate"`; e.g. `tallies=("fission_rate",)` computes only that one (faster; the chosen ones are identical to a full run, the others are empty and left out of the XML). Event counts, leakage and k are always scored |
 | `n_inactive` | group mode: number of inactive generations (default 0). They run normally and their k is recorded, but none of their scores are kept: tallies, standard errors, `n_histories`, leakage and (n,2n) counts cover the active generations only. `0 <= n_inactive < n_gen` |
 | `k` | group mode: initial k; each fission samples nu/k neutrons, and k is updated every generation |
 | `seed` | integer for reproducible runs; the seed used is always in `tally.seed` |

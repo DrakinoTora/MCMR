@@ -128,7 +128,8 @@ void Simulation::run(std::optional<std::uint64_t> seed) {
     // accumulate two runs' worth of particles into one Tally.
     results = Tally{};
     results.seed = resolve_seed(seed);
-    results.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), 1, std_error_enabled);
+    results.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), 1, std_error_enabled,
+                              tally_flux, tally_fission_rate, tally_absorp_rate);
 
     py::print("====================================================");
     py::print("              MCMR Simulation Engine               ");
@@ -258,7 +259,7 @@ void Simulation::run(std::optional<std::uint64_t> seed) {
                         }
                         // the edge point may lie in another cell (an interior grid line
                         // within kNudge of the edge was passed on the way)
-                        grid.find_index(x, y, ix, iy);
+                        grid.relocate(x, y, ix, iy);
                         if (save_history) {
                             h_x.push_back(x);
                             h_y.push_back(y);
@@ -269,7 +270,7 @@ void Simulation::run(std::optional<std::uint64_t> seed) {
 
                 x += kNudge * mu_x;
                 y += kNudge * mu_y;
-                if (!grid.find_index(x, y, ix, iy)) {
+                if (!grid.relocate(x, y, ix, iy)) {
                     // safety net (distance_to_boundary should prevent this): never continue
                     // from outside the world with a stale cell -- step back; the next
                     // distance_to_boundary call returns the world edge

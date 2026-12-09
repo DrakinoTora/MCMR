@@ -128,7 +128,23 @@ class ResultsPlotter:
         plt.tight_layout()
         plt.show()
     
+    _TRACK_TALLY_OF_TAG = {"flux_tally": "flux", "fission_rate_tally": "fission_rate",
+                           "absorp_rate_tally": "absorp_rate"}
+
+    def _require_tally(self, tag):
+        """Raise a clear error when the run left this track-length tally out (run(tallies=...))."""
+        name = self._TRACK_TALLY_OF_TAG.get(tag)
+        el = self.root.find(".//summary/tallies")
+        if name is None or el is None:
+            return  # event-count tally, or an XML from before `tallies` existed (all were scored)
+        scored = [t for t in (el.text or "").split(",") if t]
+        if name not in scored:
+            raise ValueError(f"this run did not compute the {name!r} tally (it was run with "
+                             f"tallies={tuple(scored)}); rerun with world.run(..., tallies=(..., {name!r})) "
+                             "or tallies=None for all of them.")
+
     def _region_heatmap(self, tag, title, cmap, world_xml=None, cbar_label="Event count", group=None):
+        self._require_tally(tag)
         els = self.root.findall(f".//{tag}")
         if not els:
             raise ValueError(
@@ -265,6 +281,7 @@ class ResultsPlotter:
         if tally not in self._SE_TALLIES:
             raise ValueError(f"tally must be one of {list(self._SE_TALLIES)}, got {tally!r}")
         tag, label = self._SE_TALLIES[tally]
+        self._require_tally(tag)
 
         n_el = self.root.find(".//summary/n_histories")
         se_els = self.root.findall(f".//{tag}_se")

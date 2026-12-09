@@ -79,6 +79,13 @@ public:
 
     bool find_index(double x, double y, int& ix, int& iy) const;
 
+    // Same result as find_index(), for a neutron that has just moved a little
+    // from cell (ix, iy) (across a circle, a grid line or onto a world edge):
+    // first checks that cell, then its neighbours, and only then searches the
+    // edges. Most crossings are circle boundaries inside the same cell.
+    // (ix, iy) must be a valid cell on entry; unchanged when it returns false.
+    bool relocate(double x, double y, int& ix, int& iy) const;
+
     const Region& region_at(int ix, int iy) const { return regions[ix][iy]; }
 
     // register a true circular region; throws if it doesn't fit entirely inside the world

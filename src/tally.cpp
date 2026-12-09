@@ -3,7 +3,8 @@
 #include <cmath>
 #include <limits>
 
-void Tally::init_region_tally(int nx, int ny, double x_world, double y_world, int n_groups, bool with_se) {
+void Tally::init_region_tally(int nx, int ny, double x_world, double y_world, int n_groups, bool with_se,
+                              bool flux, bool fission_rate, bool absorp_rate) {
     tally_nx = nx;
     tally_ny = ny;
     tally_dx = (nx > 0) ? x_world / nx : 0.0;
@@ -12,18 +13,23 @@ void Tally::init_region_tally(int nx, int ny, double x_world, double y_world, in
     absorp_tally.assign(static_cast<size_t>(nx) * static_cast<size_t>(ny), 0);
     flux_groups = (n_groups > 0) ? n_groups : 1;
     const size_t n_flux = static_cast<size_t>(flux_groups) * static_cast<size_t>(nx) * static_cast<size_t>(ny);
-    flux_tally.assign(n_flux, 0.0);
-    fission_rate_tally.assign(n_flux, 0.0);
-    absorp_rate_tally.assign(n_flux, 0.0);
+    score_flux = flux;
+    score_fission_rate = fission_rate;
+    score_absorp_rate = absorp_rate;
+    // a tally that is off stays empty (size 0)
+    flux_tally.assign(flux ? n_flux : 0, 0.0);
+    fission_rate_tally.assign(fission_rate ? n_flux : 0, 0.0);
+    absorp_rate_tally.assign(absorp_rate ? n_flux : 0, 0.0);
 
     const size_t cells = static_cast<size_t>(nx) * static_cast<size_t>(ny);
     n_histories = 0;
     se_enabled = with_se;
     // disabled: zero-size accumulators, and every add/flush below is skipped
     const size_t acc_cells = with_se ? cells : 0;
+    const bool any_track = flux || fission_rate || absorp_rate;
     fission_acc.init(acc_cells, 1, 1);
     absorp_acc.init(acc_cells, 1, 1);
-    track_acc.init(acc_cells, flux_groups, 3);
+    track_acc.init(any_track ? acc_cells : 0, flux_groups, 3);
 }
 
 void HistoryAccum::init(size_t cells_, int groups_, int channels_) {
@@ -32,6 +38,7 @@ void HistoryAccum::init(size_t cells_, int groups_, int channels_) {
     channels = (channels_ > 0) ? channels_ : 1;
     buf.assign(cells * groups * channels, 0.0);
     sum_sq.assign(cells * groups * channels, 0.0);
+    marked.assign(cells * groups, 0);
     touched.clear();
     touched.reserve(1024);
     if (groups > 1) {
@@ -47,6 +54,7 @@ void HistoryAccum::init(size_t cells_, int groups_, int channels_) {
 void HistoryAccum::flush() {
     const int ch = channels;
     for (size_t idx : touched) {
+        marked[idx] = 0;
         double* b = &buf[idx * ch];
         double* q = &sum_sq[idx * ch];
         if (groups > 1) {
@@ -94,6 +102,7 @@ std::vector<double> se_from_moments(const std::vector<T>& sum, const std::vector
 }
 
 std::vector<double> se_total(const std::vector<double>& data, const HistoryAccum& acc, int channel, long long n) {
+    if (data.empty()) return {};  // tally not scored in this run
     if (acc.groups <= 1) return se_from_moments(data, acc.sum_sq, acc.channels, channel, n);
     std::vector<double> tot(acc.cells, 0.0);
     for (int g = 0; g < acc.groups; ++g)
@@ -143,6 +152,11 @@ void Tally::add_flux_track(double x0, double y0, double x1, double y1, int group
         return;
     if (group < 0 || group >= flux_groups)
         return;
+    // nothing to score on this segment (selected tallies all zero here): skip the walk
+    const bool do_f = score_fission_rate && sigma_f != 0.0;
+    const bool do_a = score_absorp_rate && sigma_a != 0.0;
+    if (!score_flux && !do_f && !do_a)
+        return;
     const size_t group_offset = static_cast<size_t>(group) * static_cast<size_t>(tally_nx) * static_cast<size_t>(tally_ny);
 
     const double x_world = tally_dx * tally_nx;
@@ -191,12 +205,13 @@ void Tally::add_flux_track(double x0, double y0, double x1, double y1, int group
         double seg_len = (t_next - t) * length;
         if (seg_len > 0.0) {
             const size_t idx = group_offset + static_cast<size_t>(iy) * tally_nx + ix;
-            const double lf = seg_len * sigma_f;
-            const double la = seg_len * sigma_a;
-            flux_tally[idx] += seg_len;
+            const double lf = do_f ? seg_len * sigma_f : 0.0;
+            const double la = do_a ? seg_len * sigma_a : 0.0;
+            const double lt = score_flux ? seg_len : 0.0;
+            if (score_flux) flux_tally[idx] += lt;
             if (lf != 0.0) fission_rate_tally[idx] += lf;
             if (la != 0.0) absorp_rate_tally[idx]  += la;
-            if (se_enabled) track_acc.add3(idx, seg_len, lf, la);  // flux > 0 here, so the cell is always marked
+            if (se_enabled && (lt != 0.0 || lf != 0.0 || la != 0.0)) track_acc.add3(idx, lt, lf, la);
         }
 
         t = t_next;

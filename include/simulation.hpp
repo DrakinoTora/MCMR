@@ -30,6 +30,8 @@ private:
     int tally_res_x;
     int tally_res_y;
     bool std_error_enabled = true;  // per-history standard errors of the region tallies
+    // track-length tallies scored in the next run() (see Tally::score_flux)
+    bool tally_flux = true, tally_fission_rate = true, tally_absorp_rate = true;
 
     Tally results;
 
@@ -63,6 +65,12 @@ public:
     // Empty -> a random seed is drawn; it is recorded in get_tally().seed.
     // Turn the per-history standard-error bookkeeping on/off for the next run() (default on).
     void set_std_error(bool on) { std_error_enabled = on; }
+    // Choose the track-length tallies of the next run() (default: all on).
+    void set_tallies(bool flux, bool fission_rate, bool absorp_rate) {
+        tally_flux = flux;
+        tally_fission_rate = fission_rate;
+        tally_absorp_rate = absorp_rate;
+    }
     void run(std::optional<std::uint64_t> seed = std::nullopt);
     void export_xml(const std::string& filename = "mcmr_results.xml");
 

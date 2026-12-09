@@ -100,6 +100,35 @@ bool Grid::find_index(double x, double y, int& ix, int& iy) const {
     return true;
 }
 
+namespace {
+// Cell index of v along one axis, as find_index() computes it (the largest i with
+// edges[i] <= v, clamped to the last cell), trying `guess` and its neighbours
+// before the binary search. A cell i "fits" when edges[i] <= v < edges[i + 1]
+// (the last cell also takes v == its upper edge); for sorted edges the fitting
+// cell is exactly the binary-search answer, so the result never differs.
+int locate_axis(const std::vector<double>& edges, double v, int guess) {
+    const int n = static_cast<int>(edges.size()) - 1;
+    auto fits = [&](int i) {
+        return i >= 0 && i < n && edges[i] <= v && (i == n - 1 || v < edges[i + 1]);
+    };
+    if (fits(guess)) return guess;
+    if (fits(guess + 1)) return guess + 1;
+    if (fits(guess - 1)) return guess - 1;
+    const int i = static_cast<int>(std::upper_bound(edges.begin(), edges.end(), v) - edges.begin()) - 1;
+    return std::clamp(i, 0, n - 1);
+}
+}  // namespace
+
+bool Grid::relocate(double x, double y, int& ix, int& iy) const {
+    if (x < x_edges.front() || x > x_edges.back() ||
+        y < y_edges.front() || y > y_edges.back()) {
+        return false;
+    }
+    ix = locate_axis(x_edges, x, ix);
+    iy = locate_axis(y_edges, y, iy);
+    return true;
+}
+
 double Grid::distance_to_boundary(double x, double y, double mu_x, double mu_y,
                                    int ix, int iy, Side& hit_side) const {
     const Region& r = regions[ix][iy];

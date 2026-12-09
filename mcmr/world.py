@@ -316,7 +316,7 @@ class World:
     # Run simulation
     # ------------------------------------------------------------------ #
     def run(self, N, max_save=10, mode="continuous", group_materials=None, n_gen=1, resolution=None, k=1.0, seed=None,
-            std_error=True, n_inactive=0):
+            std_error=True, n_inactive=0, tallies=None):
         """Run the Monte Carlo simulation for this world. Returns a Simulation
         (or SimulationMG) object, already .run().
 
@@ -399,6 +399,21 @@ class World:
                    <..._se> blocks; plot with ResultsPlotter.plot_se_heatmap().
                    False = skip that bookkeeping for speed (all SE are 0).
 
+        tallies  : which track-length tallies to score. None (default) = all of
+                   them: ("flux", "fission_rate", "absorp_rate"). Give only the
+                   ones you need, e.g. tallies=("fission_rate",) for pin powers:
+                   the others are not computed at all, which saves time (a
+                   segment that would score nothing -- e.g. Sigma_f = 0 in water
+                   when only "fission_rate" is chosen -- skips the tally grid
+                   walk). The chosen tallies and their standard errors are the
+                   same as in a run with all tallies; the ones left out are empty
+                   (size 0) in get_tally(), are not written to the XML, and the
+                   ResultsPlotter says so if asked to plot them. A single name
+                   ("fission_rate") is accepted as well; () = none of them. The
+                   event counts (fission_tally, absorp_tally), leakage and k are
+                   always scored. Recorded as get_tally().tallies and <tallies>
+                   in the XML.
+
         [row][col] index convention for material_matrix / sources: row=0 is the
         TOPMOST row (highest y), col=0 is the LEFTMOST column (x=0) -- written
         naturally, like drawing a grid on paper.
@@ -411,6 +426,7 @@ class World:
 
         res_x, res_y = self._resolve_resolution(resolution)
         seed = self._validate_seed(seed)
+        tallies = self._resolve_tallies(tallies)
 
         if not k > 0:
             raise ValueError(f"k must be positive, got {k!r}")
@@ -422,13 +438,37 @@ class World:
                 raise ValueError("n_gen only applies to mode='group' (continuous has no generations)")
             if n_inactive != 0:
                 raise ValueError("n_inactive only applies to mode='group' (continuous has no generations)")
-            return self._run_continuous(N, max_save, res_x, res_y, seed, std_error)
+            return self._run_continuous(N, max_save, res_x, res_y, seed, std_error, tallies)
         if isinstance(n_inactive, bool) or not isinstance(n_inactive, int):
             raise TypeError(f"n_inactive must be an int, got {type(n_inactive).__name__}")
         if not 0 <= n_inactive < n_gen:
             raise ValueError(f"n_inactive must satisfy 0 <= n_inactive < n_gen, got n_inactive={n_inactive}, "
                              f"n_gen={n_gen}")
-        return self._run_group(N, max_save, group_materials, n_gen, res_x, res_y, k, seed, std_error, n_inactive)
+        return self._run_group(N, max_save, group_materials, n_gen, res_x, res_y, k, seed, std_error, n_inactive,
+                               tallies)
+
+    TALLY_NAMES = ("flux", "fission_rate", "absorp_rate")
+
+    @classmethod
+    def _resolve_tallies(cls, tallies):
+        """run()'s `tallies` -> frozenset of names. None = all; a single str = that one."""
+        if tallies is None:
+            return frozenset(cls.TALLY_NAMES)
+        if isinstance(tallies, str):
+            tallies = (tallies,)
+        try:
+            names = list(tallies)
+        except TypeError:
+            raise TypeError(f"tallies must be None, a name or a list of names, got {type(tallies).__name__}")
+        bad = [t for t in names if t not in cls.TALLY_NAMES]
+        if bad:
+            raise ValueError(f"unknown tally {bad[0]!r}; tallies can be any of {list(cls.TALLY_NAMES)}")
+        return frozenset(names)
+
+    @staticmethod
+    def _set_tallies(sim, tallies):
+        sim.set_tallies(flux="flux" in tallies, fission_rate="fission_rate" in tallies,
+                        absorp_rate="absorp_rate" in tallies)
 
     @staticmethod
     def _validate_seed(seed):
@@ -461,7 +501,7 @@ class World:
             raise ValueError(f"resolution must be positive, got ({res_x}, {res_y})")
         return res_x, res_y
 
-    def _run_continuous(self, N, max_save, res_x, res_y, seed=None, std_error=True):
+    def _run_continuous(self, N, max_save, res_x, res_y, seed=None, std_error=True, tallies=None):
         from ._mcmr_cpp import Simulation
         from .cross_section import load_all_materials
 
@@ -492,11 +532,12 @@ class World:
         sim.set_cross_sections(E_tot, Sig_tot, E_scat, Sig_scat)
 
         sim.set_std_error(bool(std_error))
+        self._set_tallies(sim, self._resolve_tallies(tallies))
         sim.run(seed)
         return sim
 
     def _run_group(self, N, max_save, group_materials, n_gen, res_x, res_y, k=1.0, seed=None, std_error=True,
-                   n_inactive=0):
+                   n_inactive=0, tallies=None):
         from ._mcmr_cpp import SimulationMG, canonical_material_name
 
         if group_materials is None:
@@ -613,6 +654,7 @@ class World:
                             sigma_f=d["sigma_f"], nu=d["nu"], chi_fission=d["chi_fission"],
                             chi_scatter=d["chi_scatter"], sigma_n2n=d["sigma_n2n"], chi_n2n=d["chi_n2n"])
         sim.set_std_error(bool(std_error))
+        self._set_tallies(sim, self._resolve_tallies(tallies))
         sim.run(n_gen, k, seed, n_inactive)
         return sim
 

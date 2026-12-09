@@ -20,6 +20,7 @@ struct HistoryAccum {
     std::vector<double> buf;
     std::vector<double> sum_sq;
     std::vector<size_t> touched;
+    std::vector<unsigned char> marked;   // index already in `touched` this history (add3)
     std::vector<double> tot_buf;
     std::vector<double> tot_sum_sq;
     std::vector<size_t> tot_touched;
@@ -28,15 +29,16 @@ struct HistoryAccum {
     int channels = 1;
 
     void init(size_t cells_, int groups_, int channels_);
-    // channel-0 score must be > 0 whenever the index is scored (it marks the index as touched)
+    // add1: the score must be > 0 (it marks the index as touched)
     void add1(size_t idx, double v0) {
         double* b = &buf[idx];
         if (*b == 0.0) touched.push_back(idx);
         *b += v0;
     }
+    // add3: any channel may be 0 (e.g. flux not tallied); `marked` tracks touched indices
     void add3(size_t idx, double v0, double v1, double v2) {
         double* b = &buf[idx * 3];
-        if (b[0] == 0.0) touched.push_back(idx);
+        if (!marked[idx]) { marked[idx] = 1; touched.push_back(idx); }
         b[0] += v0; b[1] += v1; b[2] += v2;
     }
     void flush();
@@ -167,6 +169,14 @@ struct Tally {
     // ------------------------------------------------------------------ //
     long long n_histories = 0;
     bool se_enabled = true;  // false: skip the per-history bookkeeping (faster); all *_se are then 0
+
+    // Which track-length tallies are scored (run()'s `tallies`, default all three).
+    // A tally that is off is never scored: its vector above and its *_se are empty
+    // (size 0), and it is left out of the results XML. A segment that would score
+    // nothing (e.g. only fission_rate on, Sigma_f = 0 in water) skips the grid walk.
+    bool score_flux = true;
+    bool score_fission_rate = true;
+    bool score_absorp_rate = true;
     HistoryAccum fission_acc, absorp_acc;   // 1 channel each (event counts)
     HistoryAccum track_acc;                 // 3 channels: flux, fission rate, absorption rate
 
@@ -194,7 +204,8 @@ struct Tally {
     // [0,y_world], all zeroed. flux_tally gets n_groups grids (default 1). Called once per run() (after the rest of the
     // Tally is reset) so every fresh run starts from an all-zero grid.
     void init_region_tally(int nx, int ny, double x_world, double y_world, int n_groups = 1,
-                           bool with_se = true);
+                           bool with_se = true, bool flux = true, bool fission_rate = true,
+                           bool absorp_rate = true);
 
     // Increment the fission_tally / absorp_tally cell containing (x, y) by 1.
     // A point that falls (very slightly, from floating point) outside

@@ -21,6 +21,14 @@ PYBIND11_MODULE(_mcmr_cpp, m) {
 
     py::class_<Tally>(m, "Tally")
         .def_readonly("leak_left", &Tally::leak_left)
+        .def_property_readonly("tallies", [](const Tally& t) {
+            // track-length tallies scored in this run (see World.run(tallies=...))
+            std::vector<std::string> names;
+            if (t.score_flux) names.push_back("flux");
+            if (t.score_fission_rate) names.push_back("fission_rate");
+            if (t.score_absorp_rate) names.push_back("absorp_rate");
+            return names;
+        })
         .def_readonly("leak_right", &Tally::leak_right)
         .def_readonly("leak_bottom", &Tally::leak_bottom)
         .def_readonly("leak_top", &Tally::leak_top)
@@ -104,6 +112,8 @@ PYBIND11_MODULE(_mcmr_cpp, m) {
             py::arg("bc_right") = "vacuum")
         .def("set_cross_sections", &Simulation::set_cross_sections)
         .def("set_std_error", &Simulation::set_std_error, py::arg("on"))
+        .def("set_tallies", &Simulation::set_tallies, py::arg("flux"), py::arg("fission_rate"),
+             py::arg("absorp_rate"))
         .def("run", &Simulation::run, py::arg("seed") = py::none())
         .def("export_xml", &Simulation::export_xml, py::arg("filename") = "mcmr_results.xml")
         .def("get_tally", &Simulation::get_tally);
@@ -159,6 +169,8 @@ PYBIND11_MODULE(_mcmr_cpp, m) {
             py::arg("sigma_n2n") = std::vector<std::vector<double>>{},
             py::arg("chi_n2n") = std::vector<std::vector<std::vector<double>>>{})
         .def("set_std_error", &SimulationMG::set_std_error, py::arg("on"))
+        .def("set_tallies", &SimulationMG::set_tallies, py::arg("flux"), py::arg("fission_rate"),
+             py::arg("absorp_rate"))
         .def("run", &SimulationMG::run, py::arg("n_gen") = 1, py::arg("k") = 1.0, py::arg("seed") = py::none(),
              py::arg("n_inactive") = 0)
         .def("export_xml", &SimulationMG::export_xml, py::arg("filename") = "mcmr_results_mg.xml")

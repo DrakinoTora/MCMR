@@ -21,6 +21,15 @@ void export_to_xml(const Tally& tally, const std::string& filename) {
     f << "    <n2n_events>" << tally.n2n_events << "</n2n_events>\n";
     f << "    <n2n_rate>" << tally.n2n_rate << "</n2n_rate>\n";
     f << "    <std_error>" << (tally.se_enabled ? "true" : "false") << "</std_error>\n";
+    {
+        // track-length tallies scored in this run (comma-separated; empty = none)
+        std::string names;
+        auto add = [&](bool on, const char* name) { if (on) names += (names.empty() ? "" : ",") + std::string(name); };
+        add(tally.score_flux, "flux");
+        add(tally.score_fission_rate, "fission_rate");
+        add(tally.score_absorp_rate, "absorp_rate");
+        f << "    <tallies>" << names << "</tallies>\n";
+    }
     f << "    <time_taken_seconds>" << tally.time_taken << "</time_taken_seconds>\n";
     f << "  </summary>\n";
 
@@ -61,6 +70,7 @@ void export_to_xml(const Tally& tally, const std::string& filename) {
     f << std::setprecision(10);
     const size_t cells_per_group = static_cast<size_t>(tally.tally_nx) * static_cast<size_t>(tally.tally_ny);
     auto write_group_grids = [&](const char* tag, const std::vector<double>& data) {
+        if (data.empty()) return;  // tally not scored in this run
         for (int g = 0; g < tally.flux_groups; ++g) {
             f << "  <" << tag << " group=\"" << g << "\" nx=\"" << tally.tally_nx << "\" ny=\"" << tally.tally_ny
               << "\" dx=\"" << tally.tally_dx << "\" dy=\"" << tally.tally_dy << "\">\n";
@@ -101,6 +111,7 @@ void export_to_xml(const Tally& tally, const std::string& filename) {
     write_grid("absorp_tally_se", "absorp_tally_se", tally.absorp_tally_se(), 0);
     auto write_group_se = [&](const std::string& tag, const std::vector<double>& per_group,
                               const std::vector<double>& total) {
+        if (per_group.empty()) return;  // tally not scored in this run
         for (int g = 0; g < tally.flux_groups; ++g)
             write_grid(tag + " group=\"" + std::to_string(g) + "\"", tag, per_group, g * cells_per_group);
         if (tally.flux_groups > 1)

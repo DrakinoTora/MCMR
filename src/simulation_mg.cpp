@@ -445,14 +445,14 @@ void SimulationMG::transport_one(double x, double y, double mu_x, double mu_y, i
                     else mu_y = -mu_y;
                     // the edge point may lie in another cell (an interior grid line
                     // within kNudge of the edge was passed on the way)
-                    grid.find_index(x, y, ix, iy);
+                    grid.relocate(x, y, ix, iy);
                     if (save_history) { h_x->push_back(x); h_y->push_back(y); }
                     continue;
                 }
             }
             x += kNudge * mu_x;
             y += kNudge * mu_y;
-            if (!grid.find_index(x, y, ix, iy)) {
+            if (!grid.relocate(x, y, ix, iy)) {
                 // safety net (distance_to_boundary should prevent this): never continue
                 // from outside the world with a stale cell -- step back; the next
                 // distance_to_boundary call returns the world edge
@@ -593,7 +593,8 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed, i
     results = Tally{};
     results.seed = resolve_seed(seed);
     results.n_inactive = n_inactive;
-    results.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), n_groups, std_error_enabled);
+    results.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), n_groups, std_error_enabled,
+                              tally_flux, tally_fission_rate, tally_absorp_rate);
 
     // End of the inactive generations: throw away everything they scored by
     // starting a fresh Tally, keeping only what belongs to the whole run (seed,
@@ -612,7 +613,8 @@ void SimulationMG::run(int n_gen, double k, std::optional<std::uint64_t> seed, i
         fresh.x_history = std::move(results.x_history);
         fresh.y_history = std::move(results.y_history);
         fresh.history_generation = std::move(results.history_generation);
-        fresh.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), n_groups, std_error_enabled);
+        fresh.init_region_tally(tally_res_x, tally_res_y, grid.world_max_x(), grid.world_max_y(), n_groups, std_error_enabled,
+                              tally_flux, tally_fission_rate, tally_absorp_rate);
         results = std::move(fresh);
     };
 
