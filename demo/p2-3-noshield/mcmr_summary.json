@@ -1,0 +1,16 @@
+{
+ "data": "SracLibrary (infinite dilution, tanpa self-shielding)",
+ "T": 565.0,
+ "k": 0.8195838765302197,
+ "se_k": 0.00016519131892424747,
+ "se_gen": 0.00016519131892424747,
+ "se_batch": 0.00014184754733213693,
+ "batch_size": 25,
+ "N": 100000,
+ "n_inactive": 200,
+ "n_active": 500,
+ "seed": 1,
+ "n_histories": 50000000,
+ "fission_rate_mean": 0.0012568175474731676,
+ "fission_rate_sum": 0.33179983253291623
+}
